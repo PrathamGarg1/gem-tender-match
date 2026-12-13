@@ -32,6 +32,7 @@ from app.api.models import (
     AnalysisJobStatus,
     BestThreeResponse,
     LabelledRequirement,
+    RankedClaim,
     Recommendation,
     SearchRequest,
     SearchResponse,
@@ -574,6 +575,7 @@ class JobService:
             ),
             mse_relaxation=req("mse_relaxation", "mse_relaxation_turnover", "mse_relaxation_experience"),
             warnings=candidate.warnings,
+            claims=[RankedClaim(kind=c.kind, text=c.text, evidence_ids=c.evidence_ids) for c in entry.claims],
         )
 
     # Retention ----------------------------------------------------------------
