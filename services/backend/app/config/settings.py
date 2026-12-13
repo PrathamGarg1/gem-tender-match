@@ -137,6 +137,9 @@ class Settings(BaseSettings):
     catalog_resume_max_age_hours: int = 24
 
     metrics_namespace: str = "OnBusinessGem"
+    # CloudWatch agent EMF listener, for example udp://127.0.0.1:25888. Unset disables metrics.
+    metrics_emf_endpoint: str | None = None
+    metrics_log_group: str | None = None
     litestream_config: Path | None = None
 
     @field_validator("retry_delays_s")

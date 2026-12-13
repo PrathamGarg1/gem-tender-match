@@ -51,11 +51,19 @@ ts-lint:
 ts-test: ts-build
 	pnpm -r run test
 
-cdk-synth: ts-build
-	pnpm --filter @onbusiness/infra run synth
+# Offline synth; example values stand in until the owner supplies the real domain and zone.
+DOMAIN_NAME ?= api.example.in
+HOSTED_ZONE_ID ?= Z0123456789ABCDEFGHIJ
+HOSTED_ZONE_NAME ?= example.in
+ENV_NAME ?= prod
+CDK_CONTEXT = -c envName=$(ENV_NAME) -c domainName=$(DOMAIN_NAME) \
+	-c hostedZoneId=$(HOSTED_ZONE_ID) -c hostedZoneName=$(HOSTED_ZONE_NAME)
+
+cdk-synth:
+	pnpm --filter @onbusiness/cdk exec cdk synth --quiet $(CDK_CONTEXT)
 
 cdk-test:
-	pnpm --filter @onbusiness/infra run test
+	pnpm --filter @onbusiness/cdk run test
 
 lint: backend-lint ts-lint
 test: backend-test ts-test

@@ -2,7 +2,7 @@
 
 These endpoints were live-verified by the owner on 12 December 2026 (48,504 open rows, `start` 0, 10 documents on page 1). GeM publishes no stable API documentation, so treat this as a contract that can change. All parsing sits behind typed adapters (`app/gem/listing.py`, `app/gem/client.py`, `app/documents/`) and is covered by schema-drift tests. When an endpoint fails, the system reports it; it never invents another endpoint.
 
-From the build machine's cloud egress, `bidplus.gem.gov.in` resets TLS connections (`SSL_ERROR_SYSCALL`). The owner sees the same from his machine, so GeM likely blocks these egress ranges. Live probes are therefore a deferred check, to be run from the ap-south-1 EC2 instance (Elastic IP) or another Indian egress after deployment. See `scripts/smoke/gem_contract_probe.py` and `docs/validation-report.md`.
+From the build machine's cloud egress, `bidplus.gem.gov.in` resets TLS connections (`SSL_ERROR_SYSCALL`). The owner sees the same from his machine, so GeM likely blocks these egress ranges. Live probes are therefore a deferred check, to be run from the ap-south-1 EC2 instance (Elastic IP) or another Indian egress after deployment. Run `scripts/deploy/gem_probe.sh` (which runs `python -m app.gem.probe --pdf` inside the deployed container through SSM) and record the result in `docs/validation-report.md`.
 
 ## 1. Open tender list
 

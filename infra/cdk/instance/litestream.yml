@@ -1,0 +1,16 @@
+# Continuous SQLite replication to S3. Daily snapshots kept for 7 days; older objects
+# also fall under the bucket's sqlite-backups/ lifecycle rule. A 10 s sync interval bounds
+# data loss on instance failure to about 10 s and S3 PUTs to about 8,640 a day.
+snapshot:
+  interval: 24h
+  retention: 168h
+
+dbs:
+  - path: /var/lib/onbusiness-gem/app.db
+    replica:
+      type: s3
+      sync-interval: 10s
+      bucket: ${BUCKET}
+      path: sqlite-backups/app.db
+      region: ${AWS_REGION}
+      sse-kms-key-id: ${KMS_KEY_ARN}

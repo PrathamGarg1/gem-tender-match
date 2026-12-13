@@ -1,0 +1,13 @@
+[Unit]
+Description=Restore the latest SQLite backup to a scratch file and run integrity_check
+After=network-online.target litestream.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=10001
+Group=10001
+Environment=PUBLISH_METRIC=1
+ExecStart=/opt/onbusiness-gem/instance/restore-test.sh /etc/litestream.yml /var/lib/onbusiness-gem/app.db
+StandardOutput=append:/var/log/onbusiness-gem/backup-verify.log
+StandardError=append:/var/log/onbusiness-gem/backup-verify.log

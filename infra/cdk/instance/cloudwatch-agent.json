@@ -1,0 +1,36 @@
+{
+  "agent": {
+    "metrics_collection_interval": 60,
+    "omit_hostname": true,
+    "run_as_user": "root"
+  },
+  "metrics": {
+    "namespace": "${METRICS_NAMESPACE}/Host",
+    "metrics_collected": {
+      "mem": { "measurement": ["mem_used_percent"] },
+      "disk": {
+        "measurement": ["used_percent"],
+        "resources": ["/var/lib/onbusiness-gem", "/"],
+        "drop_device": true,
+        "ignore_file_system_types": ["sysfs", "devtmpfs", "tmpfs", "overlay"]
+      }
+    },
+    "aggregation_dimensions": [["path"], []]
+  },
+  "logs": {
+    "metrics_collected": {
+      "emf": { "service_address": "udp://127.0.0.1:25888" }
+    },
+    "logs_collected": {
+      "files": {
+        "collect_list": [
+          {
+            "file_path": "/var/log/onbusiness-gem/*.log",
+            "log_group_name": "${LOG_GROUP_SYSTEM}",
+            "log_stream_name": "{instance_id}"
+          }
+        ]
+      }
+    }
+  }
+}

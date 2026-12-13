@@ -32,7 +32,9 @@ def client_for(tmp_path: Path, **overrides: object) -> TestClient:
 
 
 def test_admin_pages_have_strict_security_headers(tmp_path: Path) -> None:
-    with client_for(tmp_path, cognito_domain="auth.example.test", cognito_app_client_id="spa-client") as client:
+    with client_for(
+        tmp_path, cognito_domain="auth.example.test", cognito_app_client_id="spa-client"
+    ) as client:
         for path in ("/admin/", "/admin/callback"):
             response = client.get(path)
             assert response.status_code == 200
@@ -77,7 +79,9 @@ SCHEDULER_PATTERNS = re.compile(
 
 def test_no_automatic_catalog_scheduler_exists() -> None:
     """The owner starts every catalog refresh by hand; nothing may start one on a timer."""
-    roots = [BACKEND / "app", REPO / "infra", REPO / "deploy", REPO / "scripts"]
+    roots = [BACKEND / "app", REPO / "infra", REPO / "scripts"]
+    # The only timer allowed is the daily backup restore test, which never touches the catalog.
+    allowed = {"onbusiness-backup-verify.timer"}
     offenders: list[str] = []
     for root in roots:
         if not root.exists():
@@ -86,6 +90,10 @@ def test_no_automatic_catalog_scheduler_exists() -> None:
             if path.suffix not in {".py", ".ts", ".service", ".timer", ".sh", ".json", ".yml", ".yaml"}:
                 continue
             if "node_modules" in path.parts or "cdk.out" in path.parts or path.name.endswith(".test.ts"):
+                continue
+            if path.name in allowed:
+                service = path.with_suffix(".service").read_text()
+                assert "ExecStart=/opt/onbusiness-gem/instance/restore-test.sh" in service
                 continue
             if path.suffix == ".timer":
                 offenders.append(str(path))

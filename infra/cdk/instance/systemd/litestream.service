@@ -1,0 +1,17 @@
+[Unit]
+Description=Litestream SQLite replication to S3
+After=network-online.target onbusiness-gem.service
+Wants=network-online.target
+RequiresMountsFor=/var/lib/onbusiness-gem
+
+[Service]
+User=10001
+Group=10001
+ExecStart=/usr/local/bin/litestream replicate -config /etc/litestream.yml
+Restart=always
+RestartSec=10
+StandardOutput=append:/var/log/onbusiness-gem/litestream.log
+StandardError=append:/var/log/onbusiness-gem/litestream.log
+
+[Install]
+WantedBy=multi-user.target

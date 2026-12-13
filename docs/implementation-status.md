@@ -67,7 +67,7 @@ Legend: `[x]` done and verified locally, `[ ]` not done, `[~]` in progress, `[bl
 - [x] Polling every 2 s with app-state pause/resume and offline backoff up to 30 s; one rank call per ready batch; expansion to 20 and 30 handled
 - [x] Offline banner, error, empty, expired-job and catalog-unavailable states; `onbusinessgem://analysis/{id}` and `https://{domain}/analysis/{id}` deep links
 - [x] Accessibility: labelled controls, 48 dp minimum targets, dynamic type, reduced motion, light and dark themes - `apps/mobile/__tests__/accessibility.test.tsx`
-- [x] Jest (28 tests), `tsc --noEmit`, `expo-doctor` 20/20, Hermes export for Android and iOS, `expo prebuild` in CI; EAS profiles `development`, `development-simulator`, `preview`, `production`
+- [x] Jest (30 tests), `tsc --noEmit`, `expo-doctor` 20/20, Hermes export for Android and iOS, `expo prebuild` in CI; EAS profiles `development`, `development-simulator`, `preview`, `production`
 - [x] Store submission notes and app privacy answers in `docs/store-submission.md`; run instructions in `docs/mobile.md`
 
 ## Gate 6: notifications (complete, live delivery pending credentials)
@@ -90,9 +90,21 @@ Legend: `[x]` done and verified locally, `[ ]` not done, `[~]` in progress, `[bl
 - [x] Admin pages served with strict CSP (no inline script), frame-ancestors none, COOP, HSTS outside local, assets confined to the build directory - `services/backend/tests/contract/test_admin_ui.py`
 - [x] Guard test: no scheduler, timer, EventBridge rule or code path other than the admin API starts or resumes a catalog run
 
-## Gate 8: AWS CDK and operations
+## Gate 8: AWS CDK and operations (complete in code, nothing deployed)
 
-- [ ] Stateful and application stacks, cdk-nag, assertions, deployment scripts, alarms
+- [x] Stateful stack: KMS key with rotation, versioned private S3 bucket with per-prefix lifecycle and Bucket Keys, ECR (immutable, scan on push, keep 10), Cognito admin pool (no self sign-up, TOTP MFA required in prod, `admins` group, PKCE public client), two generated HMAC secrets, 30 GiB encrypted gp3 data volume; retained with termination protection in prod
+- [x] Application stack: two public subnets and no NAT; ALB with HTTPS, HTTP redirect, 120 s idle timeout, invalid-header dropping and deletion protection; DNS-validated or imported certificate; Route 53 alias; one t4g.medium on AL2023 ARM with IMDSv2 (hop limit 1), no key pair, no SSH, Elastic IP; log groups; nine alarms on an encrypted topic; optional CloudTrail
+- [x] Instance role scoped to the four S3 prefixes, the one Bedrock model ARN, the three named SNS platform applications and their endpoints, the two application secrets (never push credentials), ECR pull, its own SSM parameters and logs, and `PutMetricData` limited to its namespaces
+- [x] Offline `cdk synth` for dev and prod with the cdk-nag AwsSolutions pack passing (each acknowledgement has a reason) and no context lookups - `infra/cdk/test/stacks.test.ts` (17 tests), ESLint with `eslint-plugin-awscdk`, Prettier, `tsc`
+- [x] Instance bootstrap (`infra/cdk/instance`): data volume found by NVMe serial and mounted by UUID, formatted only when blank; pinned Litestream with checksum; first-boot restore only when `app.db` is absent; container with host networking, all capabilities dropped and awslogs; CloudWatch agent for memory, disk and EMF; shellcheck clean
+- [x] Operational metrics over EMF (`OldestQueuedReadAgeSeconds`, `TenderReadFailures`, `ActiveAnalysisJobs`) and the backup restore test metric - `services/backend/tests/unit/test_ops_metrics.py`
+- [x] Backup: Litestream with a 10 s sync, daily snapshots, restore test every 12 hours (the only timer), point-in-time restore script that verifies before swapping and keeps the old file - `tests/integration/test_backup_restore.py` runs the real pinned binary
+- [x] Owner scripts in `scripts/deploy`: bootstrap, synth, diff, deploy, image build and push (linux/arm64, immutable tag in SSM), instance update over SSM, SQLite restore, backup check, HMAC rotation, admin user creation, GeM probe, post-deploy smoke test; every mutating script needs the right account and a typed confirmation - `services/backend/tests/unit/test_deploy_scripts.py`
+- [x] HMAC rotation in place: the previous job-token key is read from the secret's `AWSPREVIOUS` version - `services/backend/tests/unit/test_secrets.py`
+- [x] Read-only GeM contract probe built into the image (`python -m app.gem.probe --pdf`) - `tests/integration/test_gem_probe.py`
+- [x] Runtime image (`services/backend/Dockerfile`): digest-pinned bases, admin built in, Tesseract eng+hin, pinned embedding model, non-root user, one Uvicorn worker; CI builds it and checks `/v1/health/live` (Docker is not available on this build machine)
+- [x] Docs: `docs/aws-deployment.md`, `docs/operations.md`, `docs/cost.md` (Price List API rates, about $60 a month fixed plus Bedrock usage)
+- [blocked] `cdk bootstrap`, deploy, image push and every live check: need the owner's domain, hosted zone and AWS credentials
 
 ## Gate 9: end-to-end validation
 
@@ -150,8 +162,25 @@ Decisions made without asking, per the owner's instruction to proceed with sensi
 | Admin runtime config | `/admin/config.json` returns only the Cognito domain and public SPA client ID from server settings, so one admin build works in every environment. Callback URL is `https://{api-domain}/admin/callback`; sign-out URL is `https://{api-domain}/admin/`. |
 | Admin scopes | `openid email`; the access token carries `cognito:groups`. |
 | iOS push environments | Platform value `ios_sandbox` for development builds and `ios` for TestFlight/App Store builds. |
+| CDK validation | cdk-nag 3.x reports through CDK policy validation (`Validations.of(...)`), so any unacknowledged AwsSolutions finding fails `cdk synth`. |
+| Availability Zones | Instance and data volume in `ap-south-1a`; the ALB's second zone is `ap-south-1b`. Zones are configuration, never looked up, so synth needs no credentials. |
+| Instance size | t4g.medium (2 vCPU, 4 GiB) in unlimited credit mode, with alarms on low credit balance and any surplus charge. |
+| Root and data volumes | 20 GiB root, 30 GiB data, both gp3 at baseline performance and encrypted with the stack key. |
+| Image tag | `YYYYMMDDHHMMSS-<12-char commit>` in an immutable ECR repository; the tag lives in SSM `/onbusiness/gem-tender-match/{env}/image-tag`, created as `none`. |
+| Deploy order | Stateful stack, then application stack, then image push, then `update_instance.sh`. The service retries every 15 s until an image exists. |
+| Litestream | v0.5.20, 10 s sync interval (about 10 s RPO), daily snapshot kept 7 days, noncurrent S3 versions kept 30 days. |
+| Backup alarm | CloudWatch caps an alarm window at one day, so the restore test runs every 12 hours and the alarm needs 24 hourly periods with no success. |
+| ALB access logs | Off: they would record client IPs and paths for no operational need at this scale. |
+| CloudTrail | Not created by default (most accounts already have a trail); `CREATE_CLOUD_TRAIL=true` adds a multi-region trail with file validation into its own bucket. |
+| Cognito plan | Essentials feature plan; the Plus plan (cdk-nag COG8) is acknowledged as unnecessary for one owner account with required TOTP. |
+| Alarm e-mail | Optional `ALARM_EMAIL`; without it alarms go only to the SNS topic. |
+| Request HMAC rotation | Rotating the request secret invalidates idempotency de-duplication across the restart and stored device-token digests; devices re-register on their next analysis. Rotate it only on suspected exposure. |
 
 ## Environment notes
+
+- 13 Dec 2026: the local Android development build (`scripts/local/android_dev_build.sh`, debug APK with expo-dev-client) succeeded in 15 min 45 s and produced `app-debug.apk` (278 MB, all ABIs, debug). It was not installed on a device.
+- 13 Dec 2026: the AWS Pricing tool was unavailable, so `docs/cost.md` uses the public AWS Price List API files for ap-south-1 and us-east-1 (offers effective 1 Dec 2026).
+- 13 Dec 2026: `test_adaptive_batches_10_20_then_stop_and_privacy` had a timing race (the first batch could finish before the "rank too early" check). The scripted model is now gated, so the test is deterministic.
 
 - 12 Dec 2026: live Bedrock access confirmed by the manager and the coordinator (model ACTIVE and ON_DEMAND, Converse smoke, full extraction smoke). Details in `docs/validation-report.md`.
 - Owner-run AWS scripts need `botocore[crt]` when credentials come from `aws login`; it is a backend dev dependency.

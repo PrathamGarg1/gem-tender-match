@@ -1,0 +1,14 @@
+# Backup verification only. Nothing here touches the tender catalog: catalog refreshes
+# are always started by the owner from the admin dashboard. Twice a day, so the 24-hour
+# backup alarm needs two consecutive failures and never races the run time.
+[Unit]
+Description=SQLite backup restore test every 12 hours
+
+[Timer]
+OnCalendar=*-*-* 02:30:00 Asia/Kolkata
+OnCalendar=*-*-* 14:30:00 Asia/Kolkata
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
