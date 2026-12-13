@@ -44,7 +44,10 @@ embedding model directory is missing, or the fake-GeM switch is on.
 | `GEM_USER_AGENT` | desktop Chrome string | |
 | `GEM_BIDPLUS_RPS`, `GEM_HOST_RPS` | `2.0` | Requests per second per host family |
 | `GEM_BIDPLUS_MAX_IN_FLIGHT`, `GEM_FULFILMENT_MAX_IN_FLIGHT`, `GEM_MKP_MAX_IN_FLIGHT`, `GEM_OTHER_MAX_IN_FLIGHT` | `4`, `4`, `4`, `2` | Concurrent requests per host family |
-| `GEM_LIST_CONCURRENCY` | `20` (1 to 50) | Catalog list pages fetched at once, on a separate list lane that shares the bidplus circuit breaker. Any 429, 403, HTML, login or bot page drops the walk to one request at a time (at `GEM_BIDPLUS_RPS`) for the rest of the run |
+| `GEM_LIST_CONCURRENCY` | `20` (1 to 50) | Most catalog list pages fetched at once, on a separate list lane that shares the bidplus circuit breaker. The walk starts at `GEM_LIST_INITIAL_CONCURRENCY` and adds one request after each round of clean pages (additive increase). A 429 or an open circuit halves it (once per burst), pauses new requests for the server's `Retry-After` and holds off growth for `GEM_LIST_BACKOFF_COOLDOWN_S`. A 403, HTML, login or bot page, or a pause over 120 s (such as the circuit opened by a bot page), drops the walk to one request at a time (at `GEM_BIDPLUS_RPS`) for the rest of the run |
+| `GEM_LIST_INITIAL_CONCURRENCY` | `4` (1 to 50, capped at `GEM_LIST_CONCURRENCY`) | List requests in flight when a walk starts |
+| `GEM_LIST_BACKOFF_PAUSE_S` | `5` (0 to 120) | Pause after a 429 that has no `Retry-After` header |
+| `GEM_LIST_BACKOFF_COOLDOWN_S` | `30` (0 to 3600) | After a back-off pause, how long concurrency stays flat before it grows again |
 | `GEM_LIST_RPS` | same as `GEM_LIST_CONCURRENCY` | Cap on list request starts per second |
 | `GEM_CIRCUIT_COOLDOWN_S` | `1800` | Pause after a bot or login page |
 | `GEM_CONNECT_TIMEOUT_S`, `GEM_READ_TIMEOUT_S` | `10`, `60` | |
@@ -60,7 +63,7 @@ embedding model directory is missing, or the fake-GeM switch is on.
 | Variable | Default | Notes |
 |---|---|---|
 | `OCR_LANGUAGES` | `eng+hin` | Tesseract languages |
-| `OCR_WORKERS` | `4` (1 to 8) | OCR processes |
+| `OCR_WORKERS` | `4` (1 to 16) | OCR processes |
 | `OCR_MIN_TEXT_CHARS` | `40` | Pages with less native text are OCRed |
 | `OCR_DPI` | `300` | |
 
@@ -70,7 +73,7 @@ embedding model directory is missing, or the fake-GeM switch is on.
 |---|---|---|
 | `EMBEDDING_MODEL_NAME` | `BAAI/bge-small-en-v1.5` | |
 | `EMBEDDING_MODEL_DIR` | unset | Pinned artifact (`/opt/models/bge-small-en-v1.5` in the image) |
-| `EMBEDDING_WORKERS` | `4` (1 to 8) | Embedding processes |
+| `EMBEDDING_WORKERS` | `4` (1 to 16) | Embedding processes |
 | `EMBEDDING_BATCH_SIZE` | `64` | Rows per fastembed call; 64 beat 256 by about 25 percent in a benchmark |
 | `FEED_RATE_PER_MINUTE`, `SEARCH_RATE_PER_MINUTE` | `120`, `60` | Per client |
 
@@ -145,6 +148,7 @@ Mobile build variables are listed in `docs/mobile.md`. Deployment script variabl
 
 On AWS the application reads these optional SSM parameters once at startup, under
 `/onbusiness/gem-tender-match/<env>/tuning/`: `gem-list-concurrency`, `gem-list-rps`,
+`gem-list-initial-concurrency`, `gem-list-backoff-pause-s`, `gem-list-backoff-cooldown-s`,
 `bedrock-concurrency`, `embedding-workers`, `embedding-batch-size` and `ocr-workers`. None
 exist by default. A parameter overrides the default above; a variable set in the container
 environment overrides the parameter. An invalid value is logged and ignored. Set

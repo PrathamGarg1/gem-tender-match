@@ -76,6 +76,9 @@ export function names(envName: EnvName) {
     tuningParameters: [
       'gem-list-concurrency',
       'gem-list-rps',
+      'gem-list-initial-concurrency',
+      'gem-list-backoff-pause-s',
+      'gem-list-backoff-cooldown-s',
       'bedrock-concurrency',
       'embedding-workers',
       'embedding-batch-size',

@@ -28,6 +28,9 @@ log = logging.getLogger(__name__)
 TUNING_PARAMETERS = {
     "gem_list_concurrency": "gem-list-concurrency",
     "gem_list_rps": "gem-list-rps",
+    "gem_list_initial_concurrency": "gem-list-initial-concurrency",
+    "gem_list_backoff_pause_s": "gem-list-backoff-pause-s",
+    "gem_list_backoff_cooldown_s": "gem-list-backoff-cooldown-s",
     "bedrock_concurrency": "bedrock-concurrency",
     "embedding_workers": "embedding-workers",
     "embedding_batch_size": "embedding-batch-size",

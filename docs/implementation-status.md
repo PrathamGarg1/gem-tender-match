@@ -22,7 +22,7 @@ Legend: `[x]` done and verified locally, `[ ]` not done, `[~]` in progress, `[bl
 - [x] Per-host token bucket limiter, in-flight caps, interactive priority, circuit breaker - `tests/unit/test_limiter.py`
 - [x] SSRF-safe HTTP layer (redirect revalidation, byte limits, bot/login/HTML detection) - `app/gem/http.py`
 - [x] Manual refresh and full rebuild: durable lock (409), page checkpoints, run-level retries, cancel, resume, restart recovery, idempotency - `tests/integration/test_catalog_refresh.py`
-- [x] Concurrent list walk (`GEM_LIST_CONCURRENCY`, default 20, up to 50) with one shared GeM session, drop to one request at a time on any 429, 403, HTML or bot page, and a watermark-plus-set checkpoint so resume after a crash skips no page - `tests/integration/test_catalog_concurrency.py`
+- [x] Concurrent list walk with one shared GeM session and AIMD concurrency (starts at 4, grows by one per round of clean pages up to `GEM_LIST_CONCURRENCY`, default 20, max 50; a 429 halves it and honours `Retry-After`), drop to one request at a time on a 403, HTML or bot page, and a watermark-plus-set checkpoint so resume after a crash skips no page - `tests/integration/test_catalog_concurrency.py`
 - [x] Staged build: only new/changed rows embedded, closures, single-transaction commit, old index kept on failure
 - [x] FTS5 whole-token acronyms + bge-small-en-v1.5 + weighted RRF top-50 hybrid search
 - [x] Atomic index swap, concurrent reads during swaps - `tests/integration/test_search_quality.py`

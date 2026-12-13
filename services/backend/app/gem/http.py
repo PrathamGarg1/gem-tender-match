@@ -11,7 +11,9 @@ import asyncio
 import json
 import logging
 import random
+import time
 from dataclasses import dataclass, field
+from email.utils import parsedate_to_datetime
 from urllib.parse import urljoin, urlsplit
 
 import httpx
@@ -43,12 +45,38 @@ BOT_MARKERS = (
 LOGIN_MARKERS = ("login", "sign in", "signin", "session expired")
 
 
+def parse_retry_after(value: str | None, *, now: float | None = None) -> float | None:
+    """Retry-After as seconds from now: delta-seconds or an HTTP date. None if absent or invalid."""
+    if not value:
+        return None
+    value = value.strip()
+    if value.isdigit():
+        return float(value)
+    try:
+        when = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    if when.tzinfo is None:
+        return None
+    current = time.time() if now is None else now
+    return max(0.0, when.timestamp() - current)
+
+
 class FetchError(Exception):
-    def __init__(self, code: str, *, retryable: bool, status: int | None = None) -> None:
+    def __init__(
+        self,
+        code: str,
+        *,
+        retryable: bool,
+        status: int | None = None,
+        retry_after: float | None = None,
+    ) -> None:
         super().__init__(code)
         self.code = code
         self.retryable = retryable
         self.status = status
+        # Seconds the server (Retry-After) or our own circuit breaker asked us to wait.
+        self.retry_after = retry_after
 
 
 class BotPageError(FetchError):
@@ -68,6 +96,7 @@ class FetchResult:
     location: str | None = None
     content_disposition: str | None = None
     redirects: list[str] = field(default_factory=list)
+    retry_after: float | None = None
 
 
 @dataclass(frozen=True)
@@ -254,7 +283,7 @@ class GemHttp:
                 async with limiter.slot(priority):
                     result = await self._single(current, method, headers, data, max_bytes)
             except CircuitOpenError as exc:
-                raise FetchError("circuit_open", retryable=True) from exc
+                raise FetchError("circuit_open", retryable=True, retry_after=exc.retry_after) from exc
             except httpx.TimeoutException as exc:
                 limiter.breaker.record_failure()
                 raise FetchError("timeout", retryable=True) from exc
@@ -281,7 +310,12 @@ class GemHttp:
                 return result
             if result.status in RETRYABLE_STATUS:
                 limiter.breaker.record_failure()
-                raise FetchError(f"http_{result.status}", retryable=True, status=result.status)
+                raise FetchError(
+                    f"http_{result.status}",
+                    retryable=True,
+                    status=result.status,
+                    retry_after=result.retry_after,
+                )
             if result.status >= 400:
                 limiter.breaker.record_success()
                 raise FetchError(f"http_{result.status}", retryable=False, status=result.status)
@@ -339,6 +373,7 @@ class GemHttp:
                 etag=response.headers.get("etag"),
                 last_modified=response.headers.get("last-modified"),
                 content_disposition=response.headers.get("content-disposition"),
+                retry_after=parse_retry_after(response.headers.get("retry-after")),
             )
         finally:
             await response.aclose()

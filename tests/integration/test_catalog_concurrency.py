@@ -71,32 +71,56 @@ def test_rejected_token_is_refreshed_once_for_all_fetchers(
     assert len(gem_state.issued_tokens) == 2
 
 
-def test_429_drops_to_one_request_at_a_time_and_backs_off(
-    app_factory: Any, gem_state: FakeGemState, tmp_path: Any
-) -> None:
-    seed(gem_state, 300)
-    gem_state.list_delay_s = 0.02
-    gem_state.throttle_list_pages = {5: 1}
-    app = app_factory(settings=settings(tmp_path, retry_delays_s="1,1", gem_bidplus_rps=50.0))
+def test_walk_starts_low_and_ramps_up(app_factory: Any, gem_state: FakeGemState, tmp_path: Any) -> None:
+    seed(gem_state, 600)
+    gem_state.list_delay_s = 0.05
+    app = app_factory(settings=settings(tmp_path, gem_list_initial_concurrency=2, gem_list_rps=1000.0))
     with TestClient(app) as client:
         run = wait(client, start(client)["run_id"], timeout=60)
+    assert run["status"] == "succeeded" and run["error_count"] == 0
+    in_flight = [a[2] for a in gem_state.list_arrivals]
+    assert max(in_flight[:4]) <= 2
+    assert gem_state.max_list_in_flight == 8
+
+
+def test_429_halves_concurrency_honours_retry_after_and_recovers(
+    app_factory: Any, gem_state: FakeGemState, tmp_path: Any
+) -> None:
+    """The production failure: GeM refuses a burst. The walk backs off, then ramps back up
+    instead of staying at one request at a time."""
+    seed(gem_state, 1200)
+    gem_state.list_delay_s = 0.05
+    gem_state.throttle_above_in_flight = 5
+    gem_state.list_retry_after = "1"
+    values = {
+        "gem_list_concurrency": 16,
+        "gem_list_initial_concurrency": 8,
+        "gem_list_backoff_cooldown_s": 0.5,
+        "retry_delays_s": "30,30",
+        "gem_bidplus_rps": 50.0,
+        "gem_list_rps": 1000.0,
+    }
+    with TestClient(app_factory(settings=settings(tmp_path, **values))) as client:
+        run = wait(client, start(client)["run_id"], timeout=90)
     assert run["status"] == "succeeded"
-    assert run["seen"] == 300
-    assert run["error_count"] == 1
+    assert run["seen"] == 1200
 
     arrivals = gem_state.list_arrivals
-    throttled_at = next(i for i, a in enumerate(arrivals) if a[3] == 429)
-    assert arrivals[throttled_at][0] == 5
-    after = arrivals[throttled_at + 1 :]
-    # Requests already in flight finish; after that GeM sees one request at a time.
-    stragglers = [a for a in after if a[2] > 1]
-    assert len(stragglers) < 8
-    assert all(a[2] == 1 for a in after[8:])
-    assert len(after) > 8
-    # The 429 is not retried inline: the next request for page 5 waits out the run-level delay.
-    retry = next(a for a in after if a[0] == 5)
-    assert retry[1] - arrivals[throttled_at][1] >= 1.0
-    assert sorted(a[0] for a in arrivals if a[3] == 200) == list(range(1, 31))
+    assert sorted(a[0] for a in arrivals if a[3] == 200) == list(range(1, 121))
+    first = next(i for i, a in enumerate(arrivals) if a[3] == 429)
+    # Retry-After: 1 is honoured: nothing new reaches GeM for a second after the first 429
+    # burst, apart from requests that were already on the wire.
+    burst_end = max(a[1] for a in arrivals[first:] if a[1] - arrivals[first][1] < 0.2)
+    resumed = next(a[1] for a in arrivals[first:] if a[1] > burst_end)
+    assert resumed - arrivals[first][1] >= 0.9
+    # Not a permanent drop to serial: later pages still run several at a time.
+    later = [a[2] for a in arrivals[len(arrivals) // 2 :] if a[3] == 200]
+    assert max(later) >= 3
+    # Backing off keeps the walk near the server's limit instead of hammering it.
+    throttled = sum(1 for a in arrivals if a[3] == 429)
+    assert throttled < len(arrivals) // 4
+    # Run-level 30 s retry delays were never needed; the quick back-off path handled it.
+    assert run["error_count"] == throttled
 
 
 def test_resume_after_crash_mid_walk_skips_no_pages(

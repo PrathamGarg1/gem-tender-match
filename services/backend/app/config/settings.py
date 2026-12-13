@@ -80,9 +80,15 @@ class Settings(BaseSettings):
     gem_mkp_max_in_flight: int = 4
     gem_other_max_in_flight: int = 2
     # The catalog list walk has its own lane on bidplus (shared circuit breaker), so document
-    # downloads keep gem_bidplus_rps. The walk drops to one request at a time at
-    # gem_bidplus_rps after any 429, 403, HTML or bot page.
+    # downloads keep gem_bidplus_rps. The walk starts at gem_list_initial_concurrency and adds
+    # one request per round of clean pages up to gem_list_concurrency (AIMD). A 429 or an open
+    # circuit halves it, pauses for Retry-After (or gem_list_backoff_pause_s) and holds growth
+    # for gem_list_backoff_cooldown_s. A 403, HTML or bot page drops the walk to one request at
+    # a time at gem_bidplus_rps for the rest of the run.
     gem_list_concurrency: int = Field(default=20, ge=1, le=50)
+    gem_list_initial_concurrency: int = Field(default=4, ge=1, le=50)
+    gem_list_backoff_pause_s: float = Field(default=5.0, ge=0, le=120)
+    gem_list_backoff_cooldown_s: float = Field(default=30.0, ge=0, le=3600)
     # Cap on list request starts per second; unset means gem_list_concurrency.
     gem_list_rps: float | None = Field(default=None, gt=0)
     gem_max_file_bytes: int = 50_000_000
@@ -101,13 +107,13 @@ class Settings(BaseSettings):
     gem_allow_insecure_test_hosts: bool = False
 
     ocr_languages: str = "eng+hin"
-    ocr_workers: int = Field(default=4, ge=1, le=8)
+    ocr_workers: int = Field(default=4, ge=1, le=16)
     ocr_min_text_chars: int = 40
     ocr_dpi: int = 300
 
     embedding_model_name: str = "BAAI/bge-small-en-v1.5"
     embedding_model_dir: Path | None = None
-    embedding_workers: int = Field(default=4, ge=1, le=8)
+    embedding_workers: int = Field(default=4, ge=1, le=16)
     # Measured on 4 x86 cores: 64 beat 256 by about 25 percent (less padding of short titles).
     embedding_batch_size: int = Field(default=64, ge=8, le=1024)
 

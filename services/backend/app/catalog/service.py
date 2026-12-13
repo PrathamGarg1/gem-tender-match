@@ -24,7 +24,13 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from app.api.models import CatalogRun, CatalogRunMode, CatalogStatus
-from app.catalog.walk import THROTTLE_CODES, AdaptiveGate, WalkProgress
+from app.catalog.walk import (
+    BACKOFF_CODES,
+    QUICK_BACKOFF_RETRIES,
+    THROTTLE_CODES,
+    AdaptiveGate,
+    WalkProgress,
+)
 from app.db.database import get_setting, iso, parse_iso, set_setting, utcnow
 from app.db.tenders import open_count
 from app.gem.client import GemListClient
@@ -330,16 +336,20 @@ class CatalogService:
     ) -> ListPage:
         delays = self.c.settings.retry_delays
         attempt = 0
+        quick = 0
         while True:
             self._check_cancel(run_id)
+            await self._sleep(run_id, gate.pause_remaining())
             try:
                 async with gate.slot():
                     return await client.page(page)
             except FetchError as exc:
-                pushed_back = exc.code in THROTTLE_CODES
-                if pushed_back:
-                    gate.throttle(exc.code)
-                if not (exc.retryable or pushed_back) or attempt >= len(delays):
+                # The gate has already halved or gone serial. A back-off retries after its pause
+                # (Retry-After) a few times before falling back to the run-level delays.
+                quick_retry = exc.code in BACKOFF_CODES and not gate.serial and quick < QUICK_BACKOFF_RETRIES
+                if not (exc.retryable or exc.code in THROTTLE_CODES) or (
+                    not quick_retry and attempt >= len(delays)
+                ):
                     raise
                 with self.c.db.write() as conn:
                     conn.execute(
@@ -348,16 +358,21 @@ class CatalogService:
                         (iso(utcnow()), run_id),
                     )
                     self._heartbeat(conn, run_id)
+                if quick_retry:
+                    quick += 1  # the pause is waited out at the top of the loop
+                    continue
                 delay = delays[attempt]
                 attempt += 1
-                # Sleep in short steps so a cancel request is honoured promptly. The gate slot is
-                # released while waiting, so after a throttle retries go out one at a time.
-                waited = 0.0
-                while waited < delay:
-                    step = min(0.5, delay - waited)
-                    await asyncio.sleep(step)
-                    waited += step
-                    self._check_cancel(run_id)
+                await self._sleep(run_id, delay)
+
+    async def _sleep(self, run_id: str, delay: float) -> None:
+        """Sleep in short steps so a cancel request is honoured promptly."""
+        waited = 0.0
+        while waited < delay:
+            step = min(0.5, delay - waited)
+            await asyncio.sleep(step)
+            waited += step
+            self._check_cancel(run_id)
 
     async def _walk_page(
         self,
@@ -428,7 +443,13 @@ class CatalogService:
         settings = self.c.settings
         client = GemListClient(self.c.gem)
         progress = WalkProgress.from_checkpoint(checkpoint)
-        gate = AdaptiveGate(settings.gem_list_concurrency, 1.0 / settings.gem_bidplus_rps)
+        gate = AdaptiveGate(
+            settings.gem_list_concurrency,
+            1.0 / settings.gem_bidplus_rps,
+            initial=settings.gem_list_initial_concurrency,
+            cooldown_s=settings.gem_list_backoff_cooldown_s,
+            default_pause_s=settings.gem_list_backoff_pause_s,
+        )
         row = self._load(run_id)
         state = _WalkState(seen=int(row["seen"] or 0), num_found=row["num_found"])
         tasks: set[asyncio.Task[None]] = set()
@@ -473,10 +494,16 @@ class CatalogService:
                 task.cancel()
             if tasks:
                 await asyncio.gather(*tasks, return_exceptions=True)
-        if gate.throttled:
+        if gate.degraded:
             log.warning(
-                "catalog walk finished at reduced concurrency",
-                extra={"run_id": run_id, "error_code": gate.throttle_reason},
+                "catalog walk was slowed by GeM",
+                extra={
+                    "run_id": run_id,
+                    "error_code": gate.serial_reason or gate.last_backoff_reason,
+                    "backoffs": gate.backoffs,
+                    "concurrency": gate.limit,
+                    "peak_concurrency": gate.peak_limit,
+                },
             )
         with self.c.db.write() as conn:
             seen = conn.execute(

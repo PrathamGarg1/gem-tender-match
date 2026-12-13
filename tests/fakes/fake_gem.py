@@ -72,6 +72,9 @@ class FakeGemState:
     accept_dummy_csrf: bool = False
     list_delay_s: float = 0.0
     throttle_list_pages: dict[int, int] = field(default_factory=dict)
+    # Answer 429 to any list request that arrives while more than this many are in flight.
+    throttle_above_in_flight: int | None = None
+    list_retry_after: str | None = "1"
     # Pages that never answer until the set is emptied: a walk "crashes" with them in flight.
     hold_list_pages: set[int] = field(default_factory=set)
     list_in_flight: int = 0
@@ -166,11 +169,20 @@ def create_fake_gem(state: FakeGemState) -> Starlette:
         state.max_list_in_flight = max(state.max_list_in_flight, state.list_in_flight)
         arrived, in_flight = time.monotonic(), state.list_in_flight
         try:
-            response = await list_page(page, payload)
+            limit = state.throttle_above_in_flight
+            if limit is not None and in_flight > limit:
+                await asyncio.sleep(state.list_delay_s)
+                response = too_many_requests()
+            else:
+                response = await list_page(page, payload)
         finally:
             state.list_in_flight -= 1
         state.list_arrivals.append((page, arrived, in_flight, response.status_code))
         return response
+
+    def too_many_requests() -> Response:
+        headers = {"Retry-After": state.list_retry_after} if state.list_retry_after else {}
+        return Response(b"Too Many Requests", status_code=429, headers=headers)
 
     async def list_page(page: int, payload: dict[str, Any]) -> Response:
         while page in state.hold_list_pages:
@@ -179,7 +191,7 @@ def create_fake_gem(state: FakeGemState) -> Starlette:
             await asyncio.sleep(state.list_delay_s)
         if state.throttle_list_pages.get(page, 0) > 0:
             state.throttle_list_pages[page] -= 1
-            return Response(b"Too Many Requests", status_code=429, headers={"Retry-After": "1"})
+            return too_many_requests()
         if state.fail_list_pages.get(page, 0) > 0:
             state.fail_list_pages[page] -= 1
             return Response(b"upstream error", status_code=503)
