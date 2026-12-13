@@ -54,6 +54,43 @@ describe('api client', () => {
     });
   });
 
+  it('registers and removes notifications with the job token', async () => {
+    const seen: Request[] = [];
+    const api = createApi({
+      baseUrl: 'https://api.example.test',
+      fetch: async (input) => {
+        const request = input as Request;
+        seen.push(request);
+        return request.method === 'DELETE'
+          ? new Response(null, { status: 204 })
+          : jsonResponse(200, { registered: true, expires_at: '2026-12-14T00:00:00Z' });
+      },
+    });
+    await api.registerNotification('job-1', 'secret', {
+      platform: 'android',
+      native_device_token: 'device-token',
+    });
+    await api.unregisterNotification('job-1', 'secret');
+    expect(seen.map((r) => [r.method, new URL(r.url).pathname])).toEqual([
+      ['PUT', '/v1/analysis-jobs/job-1/notification'],
+      ['DELETE', '/v1/analysis-jobs/job-1/notification'],
+    ]);
+    expect(seen.every((r) => r.headers.get('X-Job-Token') === 'secret')).toBe(true);
+  });
+
+  it('raises the error envelope when notification removal fails', async () => {
+    const api = createApi({
+      baseUrl: 'https://api.example.test',
+      fetch: async () =>
+        jsonResponse(404, {
+          error: { code: 'job_not_found', message: 'gone', retryable: false },
+        }),
+    });
+    await expect(api.unregisterNotification('job-1', 'secret')).rejects.toMatchObject({
+      code: 'job_not_found',
+    });
+  });
+
   it('reports network failures as retryable', async () => {
     const api = createApi({
       baseUrl: 'https://api.example.test',

@@ -1,0 +1,9 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "types": ["jest", "node"]
+  },
+  "include": ["app", "src", "__tests__", "app.config.ts", "jest.setup.ts", "expo-env.d.ts"]
+}

@@ -91,6 +91,12 @@ class Worker:
             self._last_maintenance = loop.time()
             self.maintenance()
         self.queue.reclaim()
+        notifications = self.c.notifications
+        if notifications is not None:
+            try:
+                await notifications.deliver_due()
+            except Exception:
+                log.warning("push delivery pass failed")
         free = self.concurrency - len(self._running)
         leases = self.queue.claim(self.owner, free)
         for lease in leases:
@@ -111,6 +117,8 @@ class Worker:
                 notifications.purge_expired()
             except Exception:
                 log.warning("push target purge failed")
+        if self.c.metrics is not None:
+            self.c.metrics.emit()
 
     async def drain(self, timeout: float = 30.0) -> None:
         """Test helper: run until no work is pending or running."""

@@ -1,0 +1,260 @@
+import { Alert } from 'react-native';
+import * as WebBrowser from 'expo-web-browser';
+import { fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
+import type { TenderDetail } from '@onbusiness/api-client';
+import { jobIdFromNotification } from '../src/notifications';
+import {
+  JOB_ID,
+  JOB_TOKEN,
+  bid,
+  installApi,
+  jobState,
+  notificationState,
+  resetDevice,
+  secureStore,
+  storeJob,
+  summary,
+} from './helpers';
+
+beforeEach(() => {
+  resetDevice();
+});
+
+function detail(overrides: Partial<TenderDetail> = {}): TenderDetail {
+  return {
+    summary: { ...summary(1), read_status: 'incomplete' },
+    main_pdf_url: 'https://bidplus.gem.gov.in/showbidDocument/9001',
+    read_status: 'incomplete',
+    checked_at: '2026-12-12T04:30:00Z',
+    items: [
+      { name: 'RO plant 500 LPH', quantity: 2, unit: 'Nos', evidence_ids: ['E3'], source: 'model' },
+    ],
+    boq_rows: [],
+    places: [{ city: 'Nagpur', state: 'Maharashtra', pincode: '440001', evidence_ids: ['E4'] }],
+    requirements: [
+      {
+        key: 'emd_amount',
+        label: 'EMD amount',
+        value: '50000',
+        normalized: 50000,
+        unit: 'INR',
+        status: 'found',
+        evidence_ids: ['E1'],
+      },
+      {
+        key: 'mse_relaxation',
+        label: 'MSE relaxation',
+        value: 'Yes | Partial',
+        normalized: 'partial',
+        status: 'found',
+        evidence_ids: ['E2'],
+      },
+    ],
+    special: [
+      {
+        point: 'Bidder must have a service centre in Nagpur.',
+        severity: 'rejection_risk',
+        evidence_ids: ['E5'],
+      },
+    ],
+    evidence: [
+      {
+        evidence_id: 'E1',
+        file_id: 'main',
+        file_name: null,
+        file_type: 'pdf',
+        source_url: 'https://bidplus.gem.gov.in/showbidDocument/9001',
+        page: 1,
+        line_no: 1,
+        text: 'EMD Amount 50000',
+        ocr: false,
+      },
+      {
+        evidence_id: 'E2',
+        file_id: 'main',
+        file_name: null,
+        file_type: 'pdf',
+        source_url: 'https://bidplus.gem.gov.in/showbidDocument/9001',
+        page: 1,
+        line_no: 2,
+        text: 'MSE Exemption for Years of Experience and Turnover Yes | Partial',
+        ocr: false,
+      },
+      {
+        evidence_id: 'E3',
+        file_id: 'a1',
+        file_name: 'specs.pdf',
+        file_type: 'pdf',
+        source_url: 'https://bidplus.gem.gov.in/resources/upload/specs.pdf',
+        page: 4,
+        line_no: 3,
+        text: 'RO plant 500 LPH qty 2 Nos',
+        ocr: true,
+      },
+    ],
+    attachments: [
+      {
+        file_id: 'main',
+        role: 'main',
+        file_name: null,
+        file_type: 'pdf',
+        original_url: 'https://bidplus.gem.gov.in/showbidDocument/9001',
+        page_count: 6,
+        ocr_page_count: 0,
+        ocr_failed_count: 0,
+        read_status: 'extracted',
+        error_code: null,
+      },
+      {
+        file_id: 'a2',
+        role: 'attachment',
+        file_name: 'drawing.pdf',
+        file_type: 'pdf',
+        original_url: 'https://bidplus.gem.gov.in/resources/upload/drawing.pdf',
+        page_count: 3,
+        ocr_page_count: 3,
+        ocr_failed_count: 1,
+        read_status: 'ocr_incomplete',
+        error_code: null,
+      },
+    ],
+    flags: {
+      ocr_incomplete: true,
+      source_incomplete: false,
+      model_incomplete: false,
+      model_input_truncated: false,
+      items_truncated: false,
+      places_truncated: false,
+      stale: false,
+    },
+    conflicts: [],
+    warnings: [],
+    ...overrides,
+  };
+}
+
+describe('tender detail', () => {
+  it('shows labelled facts, incomplete warnings and exact evidence with file and page', async () => {
+    const api = installApi();
+    api.tender.mockResolvedValue(detail());
+    await renderRouter('./app', { initialUrl: `/tender/${encodeURIComponent(bid(1))}` });
+    expect(await screen.findByText('Closes 15 Jan 2030, 03:00 pm IST')).toBeTruthy();
+    expect(api.tender).toHaveBeenCalledWith(bid(1));
+    expect(screen.getByText('EMD ₹50,000')).toBeTruthy();
+    expect(screen.getByText('Partial relaxation')).toBeTruthy();
+    expect(
+      screen.getByText('Some scanned pages could not be read. Facts on those pages are missing.'),
+    ).toBeTruthy();
+    expect(screen.getByText('Rejection risk')).toBeTruthy();
+    expect(
+      screen.getByText(
+        'PDF · 3 pages · 3 read by OCR · 1 unreadable · Partly read: some scanned pages unreadable',
+      ),
+    ).toBeTruthy();
+
+    expect(screen.queryByText('RO plant 500 LPH qty 2 Nos')).toBeNull();
+    await fireEvent.press(screen.getAllByLabelText('Show source (1)')[0]!);
+    expect(screen.getByText('RO plant 500 LPH qty 2 Nos')).toBeTruthy();
+    expect(screen.getByText('specs.pdf · page 4 · read by OCR')).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText('Open original file'));
+    expect(WebBrowser.openBrowserAsync).toHaveBeenCalledWith(
+      'https://bidplus.gem.gov.in/resources/upload/specs.pdf',
+    );
+  });
+
+  it('shows the listing summary for an unread tender', async () => {
+    const api = installApi();
+    api.tender.mockResolvedValue(
+      detail({
+        read_status: 'not_read',
+        items: [],
+        places: [],
+        requirements: [],
+        special: [],
+        evidence: [],
+        attachments: [],
+        checked_at: null,
+        flags: { ...detail().flags, ocr_incomplete: false },
+      }),
+    );
+    await renderRouter('./app', { initialUrl: `/tender/${encodeURIComponent(bid(1))}` });
+    expect(await screen.findByTestId('not-read')).toHaveTextContent(
+      /read when it is part of an analysis/,
+    );
+  });
+});
+
+describe('deep links and notifications', () => {
+  it('opens the analysis screen from the onbusinessgem://analysis/{job_id} link', async () => {
+    const api = installApi();
+    await storeJob();
+    api.job.mockResolvedValue(jobState('processing', 10, 2));
+    const router = await renderRouter('./app', { initialUrl: `/analysis/${JOB_ID}` });
+    expect(router.getSegments()).toEqual(['analysis', '[jobId]']);
+    expect(await screen.findByTestId('progress-title')).toBeTruthy();
+  });
+
+  it('routes a notification tap to the job using only job_id from the payload', async () => {
+    const api = installApi();
+    await storeJob();
+    api.job.mockResolvedValue(jobState('processing', 10, 2));
+    notificationState().lastResponse = {
+      actionIdentifier: 'expo.modules.notifications.actions.DEFAULT',
+      notification: {
+        request: {
+          content: { data: { job_id: JOB_ID, url: `onbusinessgem://analysis/${JOB_ID}` } },
+        },
+      },
+    };
+    const router = await renderRouter('./app', { initialUrl: '/' });
+    await waitFor(() => expect(router.getPathname()).toBe(`/analysis/${JOB_ID}`));
+  });
+
+  it('rejects malformed notification payloads', () => {
+    expect(jobIdFromNotification({ job_id: '../../settings' })).toBeNull();
+    expect(jobIdFromNotification({ url: 'https://evil.example/analysis/abc' })).toBeNull();
+    expect(jobIdFromNotification(null)).toBeNull();
+    expect(jobIdFromNotification({ url: `onbusinessgem://analysis/${JOB_ID}` })).toBe(JOB_ID);
+  });
+});
+
+describe('settings and privacy', () => {
+  it('explains denied notifications and offers the phone settings', async () => {
+    installApi();
+    notificationState().permission = 'denied';
+    await renderRouter('./app', { initialUrl: '/settings' });
+    expect(await screen.findByTestId('notification-state')).toHaveTextContent(/^Off\./);
+    expect(screen.getByLabelText('Open phone settings')).toBeTruthy();
+    expect(screen.getByTestId('app-version')).toHaveTextContent(/Not affiliated with GeM/);
+  });
+
+  it('stops notifications by removing the server registration', async () => {
+    const api = installApi();
+    await storeJob();
+    notificationState().permission = 'granted';
+    secureStore().set('push.v1', JSON.stringify({ jobIds: [JOB_ID], platform: 'android' }));
+    await renderRouter('./app', { initialUrl: '/settings' });
+    await fireEvent.press(await screen.findByTestId('revoke-notifications'));
+    await waitFor(() => expect(screen.queryByTestId('revoke-notifications')).toBeNull());
+    expect(api.unregisterNotification).toHaveBeenCalledWith(JOB_ID, JOB_TOKEN);
+    expect(secureStore().has('push.v1')).toBe(false);
+    expect(secureStore().has(`job.${JOB_ID}`)).toBe(true);
+  });
+
+  it('deletes searches, preferences, job tokens and push records from the device', async () => {
+    const api = installApi();
+    await storeJob();
+    secureStore().set('prefs.v1', '{"capabilities":"x"}');
+    secureStore().set('recent.v1', '["RO"]');
+    secureStore().set('push.v1', JSON.stringify({ jobIds: [JOB_ID], platform: 'android' }));
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation((_t, _m, buttons) => {
+      buttons?.find((b) => b.style === 'destructive')?.onPress?.();
+    });
+    await renderRouter('./app', { initialUrl: '/settings' });
+    await fireEvent.press(await screen.findByTestId('delete-data'));
+    expect(await screen.findByTestId('deleted')).toBeTruthy();
+    expect([...secureStore().keys()]).toEqual([]);
+    expect(api.unregisterNotification).toHaveBeenCalledWith(JOB_ID, JOB_TOKEN);
+    alert.mockRestore();
+  });
+});

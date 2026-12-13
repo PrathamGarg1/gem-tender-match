@@ -4,7 +4,7 @@ UV := uv --directory $(BACKEND)
 MODEL_DIR ?= .local/models/bge-small-en-v1.5
 
 .PHONY: help install fetch-model backend-format backend-lint backend-typecheck backend-test \
-	openapi openapi-check ts-build ts-test ts-lint ts-typecheck cdk-synth cdk-test \
+	openapi openapi-check ts-build ts-test ts-lint ts-typecheck cdk-synth cdk-test e2e \
 	test lint run-local fake-gem
 
 help:
@@ -51,11 +51,19 @@ ts-lint:
 ts-test: ts-build
 	pnpm -r run test
 
-cdk-synth: ts-build
-	pnpm --filter @onbusiness/infra run synth
+# Offline synth. Domain and hosted zone default to gem.onbusiness.in in infra/cdk/lib/config.ts.
+ENV_NAME ?= prod
+CDK_CONTEXT = -c envName=$(ENV_NAME) $(if $(HOSTED_ZONE_ID),-c hostedZoneId=$(HOSTED_ZONE_ID)) \
+	$(if $(DOMAIN_NAME),-c domainName=$(DOMAIN_NAME)) $(if $(HOSTED_ZONE_NAME),-c hostedZoneName=$(HOSTED_ZONE_NAME))
+
+cdk-synth:
+	pnpm --filter @onbusiness/cdk exec cdk synth --quiet $(CDK_CONTEXT)
 
 cdk-test:
-	pnpm --filter @onbusiness/infra run test
+	pnpm --filter @onbusiness/cdk run test
+
+e2e: ts-build
+	$(UV) run pytest -q ../../tests/e2e
 
 lint: backend-lint ts-lint
 test: backend-test ts-test

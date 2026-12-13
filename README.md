@@ -28,6 +28,24 @@ make install           # pnpm install + uv sync (frozen lockfiles)
 make fetch-model       # pinned bge-small-en-v1.5 artifact, checksum verified
 make test              # backend + TypeScript tests
 make openapi           # regenerate openapi.json and the TypeScript client
+
+make run-local         # fake GeM + API + admin dashboard on http://127.0.0.1:8000
+make e2e               # end-to-end tests over real HTTP, including the TypeScript client
 ```
 
-See `docs/operations.md` for running the API against the local fake GeM server and `docs/implementation-status.md` for build progress.
+## Documentation
+
+| Document | Contents |
+|---|---|
+| `docs/local-development.md` | Local stack, fake GeM, local admin tokens, tests, benchmarks |
+| `docs/architecture.md`, `docs/adr/` | Architecture, data flow and decisions |
+| `docs/gem-endpoints.md` | GeM endpoints and request shapes |
+| `docs/environment.md` | Every backend environment variable |
+| `docs/aws-deployment.md` | Bootstrap, synth, diff, manual deploy, Cognito owner and MFA |
+| `docs/operations.md` | Daily catalog refresh, rebuild and recovery, alarms, incident playbook, backups, secret rotation |
+| `docs/push-setup.md` | FCM HTTP v1 and APNs token setup in SNS |
+| `docs/mobile.md`, `docs/store-submission.md` | Development and store builds, store privacy answers |
+| `docs/privacy.md` | What is kept, where, for how long, and how deletion works |
+| `docs/cost.md` | Monthly cost by category |
+| `docs/validation-report.md`, `docs/validation-templates.md` | Test results, measurements, live checks still to run, Gate A and B templates |
+| `docs/implementation-status.md` | Build progress and assumptions |

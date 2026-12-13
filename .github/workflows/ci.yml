@@ -27,6 +27,12 @@ jobs:
         with:
           path: .local/models
           key: bge-small-aa8f8b060edb00e03bfdd08813a2949946c8ba55
+      - name: Pinned Litestream for the backup restore test (checksum verified)
+        run: |
+          curl -fsSL -o /tmp/litestream.tar.gz https://github.com/benbjohnson/litestream/releases/download/v0.5.20/litestream-0.5.20-linux-x86_64.tar.gz
+          echo "4e1688865b0b3e064de9ca3c6b4145389c4835b05c416e584f034b9c3bf424f6  /tmp/litestream.tar.gz" | sha256sum -c -
+          sudo tar -xzf /tmp/litestream.tar.gz -C /usr/local/bin litestream
+          sudo apt-get install -y sqlite3
       - name: Fetch pinned embedding model (checksum verified)
         run: python3 scripts/local/fetch_embedding_model.py .local/models/bge-small-en-v1.5
       - run: uv --directory services/backend sync --frozen
@@ -65,8 +71,76 @@ jobs:
       - run: pnpm -r run lint
       - run: pnpm -r run typecheck
       - run: pnpm -r run test
+      - name: Local end-to-end with the generated TypeScript client
+        run: uv --directory services/backend run pytest -q ../../tests/e2e
       - name: Dependency audit
         run: pnpm audit --prod --audit-level high
+
+  mobile:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: make ts-build
+      - name: Expo config resolves for every profile
+        working-directory: apps/mobile
+        run: |
+          APP_ENV=development pnpm run config:check
+          APP_ENV=preview API_PUBLIC_URL=https://api.example.invalid pnpm run config:check
+          APP_ENV=production API_PUBLIC_URL=https://api.example.invalid API_DOMAIN_NAME=api.example.invalid pnpm run config:check
+      - name: Expo doctor
+        working-directory: apps/mobile
+        run: pnpm run doctor
+      - name: Type check and tests
+        working-directory: apps/mobile
+        run: pnpm run typecheck && pnpm run test
+      - name: Android and iOS JavaScript bundles
+        working-directory: apps/mobile
+        run: pnpm run export:check
+      - name: Native project generation
+        working-directory: apps/mobile
+        run: npx expo prebuild --platform all --no-install --clean
+
+  cdk:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Offline synth with cdk-nag, production and development
+        run: |
+          make cdk-synth ENV_NAME=prod
+          make cdk-synth ENV_NAME=dev
+      - name: Instance scripts
+        run: shellcheck -x infra/cdk/instance/*.sh scripts/deploy/*.sh scripts/local/*.sh
+
+  image:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the runtime image (amd64 here; the release build is arm64)
+        run: docker buildx build --load -f services/backend/Dockerfile -t onbusiness-gem:ci .
+      - name: Image starts and reports live
+        run: |
+          docker run -d --name app -p 8000:8000 \
+            --tmpfs /var/lib/onbusiness-gem:uid=10001,gid=10001 \
+            -e APP_ENV=local -e OBJECT_STORE=local -e AI_PROVIDER=disabled -e PUSH_PROVIDER=disabled \
+            -e LOCAL_OBJECT_STORE_DIR=/var/lib/onbusiness-gem/objects \
+            -e JOB_TOKEN_HMAC_SECRET=ci-only-job-token-secret-0123456789 \
+            -e REQUEST_HMAC_SECRET=ci-only-request-secret-0123456789 \
+            onbusiness-gem:ci
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8000/v1/health/live && exit 0; sleep 2; done
+          docker logs app; exit 1
 
   secrets:
     runs-on: ubuntu-24.04

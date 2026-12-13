@@ -64,6 +64,12 @@ class Settings(BaseSettings):
     mobile_deep_link_scheme: str = "onbusinessgem"
     admin_static_dir: Path | None = None
     privacy_policy_url: str | None = None
+    ios_team_id: str | None = None
+    ios_bundle_identifier: str = "in.onbusiness.gemtendermatch"
+    android_application_id: str = "in.onbusiness.gemtendermatch"
+    android_cert_sha256: str = Field(
+        default="", description="Comma-separated signing certificate SHA-256 fingerprints"
+    )
 
     gem_user_agent: str = DEFAULT_GEM_USER_AGENT
     gem_bidplus_base_url: str = "https://bidplus.gem.gov.in"
@@ -131,6 +137,9 @@ class Settings(BaseSettings):
     catalog_resume_max_age_hours: int = 24
 
     metrics_namespace: str = "OnBusinessGem"
+    # CloudWatch agent EMF listener, for example udp://127.0.0.1:25888. Unset disables metrics.
+    metrics_emf_endpoint: str | None = None
+    metrics_log_group: str | None = None
     litestream_config: Path | None = None
 
     @field_validator("retry_delays_s")
@@ -161,6 +170,8 @@ class Settings(BaseSettings):
                 raise ValueError("direct HMAC secret values are not allowed in production")
             if self.gem_allow_insecure_test_hosts:
                 raise ValueError("gem_allow_insecure_test_hosts is not allowed in production")
+            if self.cognito_jwks_url and not self.cognito_jwks_url.startswith("https://"):
+                raise ValueError("cognito_jwks_url must be HTTPS in production")
             if self.embedding_model_dir is None:
                 raise ValueError("production requires EMBEDDING_MODEL_DIR with the pinned model artifact")
         return self

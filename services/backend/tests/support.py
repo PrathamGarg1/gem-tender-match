@@ -153,3 +153,67 @@ class ScriptedModel:
             model_id=self.model_id,
             duration_ms=5,
         )
+
+
+# SNS fake ----------------------------------------------------------------------
+
+
+class FakeSns:
+    """In-memory SNS mobile push with the real lifecycle semantics used by the app."""
+
+    def __init__(self) -> None:
+        self.endpoints: dict[str, dict[str, str]] = {}
+        self.published: list[tuple[str, str, dict[str, Any]]] = []
+        self.calls: list[tuple[str, str]] = []
+        self.fail_publish: list[Exception] = []
+        self._n = 0
+
+    def _arn(self, application_arn: str) -> str:
+        self._n += 1
+        app = application_arn.split(":app/", 1)[1]
+        return f"arn:aws:sns:ap-south-1:123456789012:endpoint/{app}/{self._n:08d}"
+
+    def create_platform_endpoint(self, application_arn: str, token: str) -> str:
+        from app.notifications.gateway import EndpointExists
+
+        self.calls.append(("create", application_arn))
+        for arn, attrs in self.endpoints.items():
+            if attrs["Token"] == token and attrs["App"] == application_arn:
+                if attrs["Enabled"] != "true":
+                    raise EndpointExists(arn)
+                return arn
+        arn = self._arn(application_arn)
+        self.endpoints[arn] = {"Token": token, "Enabled": "true", "App": application_arn}
+        return arn
+
+    def get_endpoint_attributes(self, endpoint_arn: str) -> dict[str, str] | None:
+        self.calls.append(("get", endpoint_arn))
+        attrs = self.endpoints.get(endpoint_arn)
+        return None if attrs is None else {k: v for k, v in attrs.items() if k != "App"}
+
+    def set_endpoint_attributes(self, endpoint_arn: str, attributes: dict[str, str]) -> None:
+        self.calls.append(("set", endpoint_arn))
+        self.endpoints[endpoint_arn].update(attributes)
+
+    def delete_endpoint(self, endpoint_arn: str) -> None:
+        self.calls.append(("delete", endpoint_arn))
+        self.endpoints.pop(endpoint_arn, None)
+
+    def publish(self, endpoint_arn: str, message: str, attributes: dict[str, Any]) -> str:
+        from app.notifications.gateway import PushError
+
+        self.calls.append(("publish", endpoint_arn))
+        if self.fail_publish:
+            raise self.fail_publish.pop(0)
+        attrs = self.endpoints.get(endpoint_arn)
+        if attrs is None or attrs["Enabled"] != "true":
+            raise PushError("sns_endpointdisabled", endpoint_gone=True)
+        self.published.append((endpoint_arn, message, attributes))
+        return f"msg-{len(self.published)}"
+
+
+SNS_APPS = {
+    "sns_android_platform_application_arn": "arn:aws:sns:ap-south-1:123456789012:app/GCM/onbusiness-gem-android",
+    "sns_ios_sandbox_platform_application_arn": "arn:aws:sns:ap-south-1:123456789012:app/APNS_SANDBOX/onbusiness-gem-ios",
+    "sns_ios_production_platform_application_arn": "arn:aws:sns:ap-south-1:123456789012:app/APNS/onbusiness-gem-ios",
+}

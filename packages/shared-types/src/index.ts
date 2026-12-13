@@ -92,8 +92,12 @@ export const ERROR_MESSAGES: Record<string, string> = {
   daily_ai_budget_reached:
     'Analysis capacity for today has been reached. Please try again tomorrow.',
   job_expired: 'This analysis has expired. Run the search again to start a new one.',
-  job_not_found: 'This analysis could not be found on this device.',
-  invalid_job_token: 'This analysis belongs to another device or was cleared.',
+  job_not_found:
+    'This analysis is not available on this device. If app data was cleared, run the search again.',
+  ranking_unavailable: 'Ranking is temporarily unavailable. Please try again in a moment.',
+  idempotency_conflict: 'That request was already used for a different search. Please try again.',
+  idempotency_in_progress: 'Your analysis is still being started. Please wait a moment.',
+  analysis_unavailable: 'Analysis is not available right now. Please try again later.',
   batch_not_ready: 'Still reading tenders. We will rank them as soon as they are ready.',
   rank_limit_reached:
     'Ranking was requested too many times for this analysis. Please wait a while.',

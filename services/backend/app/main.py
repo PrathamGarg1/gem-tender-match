@@ -1,7 +1,7 @@
 """FastAPI application factory.
 
 Run with exactly one Uvicorn worker: the durable background worker loop runs in
-this process and owns its in-process scheduler.
+this process and owns the durable job leases.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from app.api.errors import (
     http_exception_handler,
     validation_exception_handler,
 )
-from app.api.routes import admin, health, jobs, search, tenders
+from app.api.routes import admin, admin_ui, health, jobs, public, search, tenders
 from app.config.settings import Settings, get_settings
 from app.container import Container, build_container
 from app.privacy.logging import configure_logging, correlation_id, new_correlation_id
@@ -123,13 +123,14 @@ def create_app(settings: Settings | None = None, *, run_worker: bool = True, **o
     app.include_router(search.router)
     app.include_router(jobs.router)
     app.include_router(admin.router)
+    app.include_router(public.router)
     _include_optional_routers(app, container)
     _install_openapi(app)
     return app
 
 
 def _include_optional_routers(app: FastAPI, container: Container) -> None:
-    _ = (app, container)
+    app.include_router(admin_ui.build_router(container.settings.admin_static_dir))
 
 
 def _install_openapi(app: FastAPI) -> None:

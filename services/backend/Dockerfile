@@ -1,0 +1,73 @@
+# syntax=docker/dockerfile:1.7
+# One linux/arm64 image: the API, the durable worker and the compiled admin dashboard
+# in a single Uvicorn process (the only SQLite writer). Build from the repository root:
+#
+#   docker buildx build --platform linux/arm64 -f services/backend/Dockerfile -t onbusiness-gem:local .
+#
+# No secrets are baked in; runtime configuration comes from the instance environment file.
+
+ARG NODE_IMAGE=node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
+ARG PYTHON_IMAGE=python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.9.30@sha256:538e0b39736e7feae937a65983e49d2ab75e1559d35041f9878b7b7e51de91e4
+
+FROM ${UV_IMAGE} AS uv
+
+# Static admin assets are architecture independent, so build them natively.
+FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS admin
+WORKDIR /src
+RUN corepack enable && corepack prepare pnpm@10.33.4 --activate
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY packages ./packages
+COPY apps/admin ./apps/admin
+COPY apps/mobile/package.json ./apps/mobile/package.json
+COPY infra/cdk/package.json ./infra/cdk/package.json
+RUN pnpm install --frozen-lockfile --ignore-scripts --filter "@onbusiness/admin..." \
+    && pnpm --filter "./packages/**" run build \
+    && pnpm --filter @onbusiness/admin run build
+
+FROM ${PYTHON_IMAGE} AS runtime
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+       ca-certificates tesseract-ocr tesseract-ocr-eng tesseract-ocr-hin sqlite3 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=uv /uv /usr/local/bin/uv
+
+WORKDIR /app
+COPY services/backend/pyproject.toml services/backend/uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project
+COPY services/backend/app ./app
+COPY services/backend/migrations ./migrations
+RUN uv sync --frozen --no-dev
+
+# Pinned embedding artifact with per-file SHA-256 verification.
+COPY scripts/local/fetch_embedding_model.py /tmp/fetch_embedding_model.py
+RUN /app/.venv/bin/python /tmp/fetch_embedding_model.py /opt/models/bge-small-en-v1.5 \
+    && rm /tmp/fetch_embedding_model.py
+
+COPY --from=admin /src/apps/admin/dist /opt/admin
+
+RUN useradd --system --uid 10001 --user-group --home-dir /var/lib/onbusiness-gem --no-create-home onbusiness \
+    && rm /usr/local/bin/uv
+USER 10001:10001
+
+ENV PATH=/app/.venv/bin:$PATH \
+    APP_ENV=production \
+    DATABASE_PATH=/var/lib/onbusiness-gem/app.db \
+    TEMP_DIR=/var/lib/onbusiness-gem/tmp \
+    EMBEDDING_MODEL_DIR=/opt/models/bge-small-en-v1.5 \
+    ADMIN_STATIC_DIR=/opt/admin \
+    OCR_LANGUAGES=eng+hin
+
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD ["python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/v1/health/live', timeout=4).status == 200 else 1)"]
+
+# Exactly one worker process: it owns SQLite writes and the durable job leases.
+# Keep-alive exceeds the load balancer idle timeout (120 s).
+CMD ["uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", \
+     "--workers", "1", "--timeout-keep-alive", "130", "--no-server-header", "--no-access-log"]

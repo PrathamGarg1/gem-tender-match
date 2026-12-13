@@ -12,6 +12,24 @@ export type SearchCandidate = Schemas['SearchCandidate'];
 export type TenderDetail = Schemas['TenderDetail'];
 export type TenderReadStatus = Schemas['TenderReadStatus'];
 export type APIError = Schemas['APIError'];
+export type AnalysisJob = Schemas['AnalysisJob'];
+export type AnalysisJobStart = Schemas['AnalysisJobStart'];
+export type AnalysisCandidate = Schemas['AnalysisCandidate'];
+export type SellerPreferences = Schemas['SellerPreferences'];
+export type BestThreeResponse = Schemas['BestThreeResponse'];
+export type Recommendation = Schemas['Recommendation'];
+export type LabelledRequirement = Schemas['LabelledRequirement'];
+export type EvidenceReference = Schemas['EvidenceReference'];
+export type TenderAttachment = Schemas['TenderAttachment'];
+export type TenderItem = Schemas['TenderItem'];
+export type DeliveryPlace = Schemas['DeliveryPlace'];
+export type SpecialRequirement = Schemas['SpecialRequirement'];
+export type CatalogRun = Schemas['CatalogRun'];
+export type CatalogRunList = Schemas['CatalogRunList'];
+export type CatalogStatus = Schemas['CatalogStatus'];
+export type AdminMe = Schemas['AdminMe'];
+export type NotificationRegistration = Schemas['NotificationRegistration'];
+export type NotificationRegistrationResult = Schemas['NotificationRegistrationResult'];
 
 export class ApiClientError extends Error {
   readonly status: number;
@@ -102,6 +120,81 @@ export function createApi(options: ClientOptions) {
         await client.POST('/v1/search', {
           body,
           params: { header: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {} },
+        }),
+      );
+    },
+    async job(jobId: string, jobToken: string) {
+      return unwrap(
+        await client.GET('/v1/analysis-jobs/{job_id}', {
+          params: { path: { job_id: jobId }, header: { 'X-Job-Token': jobToken } },
+        }),
+      );
+    },
+    async rank(jobId: string, jobToken: string, preferences: SellerPreferences) {
+      return unwrap(
+        await client.POST('/v1/analysis-jobs/{job_id}/rank', {
+          body: preferences,
+          params: { path: { job_id: jobId }, header: { 'X-Job-Token': jobToken } },
+        }),
+      );
+    },
+    async registerNotification(
+      jobId: string,
+      jobToken: string,
+      registration: NotificationRegistration,
+    ) {
+      return unwrap(
+        await client.PUT('/v1/analysis-jobs/{job_id}/notification', {
+          body: registration,
+          params: { path: { job_id: jobId }, header: { 'X-Job-Token': jobToken } },
+        }),
+      );
+    },
+    async unregisterNotification(jobId: string, jobToken: string): Promise<void> {
+      const result = await client.DELETE('/v1/analysis-jobs/{job_id}/notification', {
+        params: { path: { job_id: jobId }, header: { 'X-Job-Token': jobToken } },
+      });
+      if (!result.response.ok) unwrap(result);
+    },
+    async adminMe() {
+      return unwrap(await client.GET('/v1/admin/me'));
+    },
+    async catalogRuns() {
+      return unwrap(await client.GET('/v1/admin/catalog-runs'));
+    },
+    async catalogRun(runId: string) {
+      return unwrap(
+        await client.GET('/v1/admin/catalog-runs/{run_id}', {
+          params: { path: { run_id: runId } },
+        }),
+      );
+    },
+    async startRefresh(idempotencyKey: string) {
+      return unwrap(
+        await client.POST('/v1/admin/catalog/refresh', {
+          params: { header: { 'Idempotency-Key': idempotencyKey } },
+        }),
+      );
+    },
+    async startRebuild(idempotencyKey: string) {
+      return unwrap(
+        await client.POST('/v1/admin/catalog/rebuild', {
+          body: { confirmation: 'REBUILD' },
+          params: { header: { 'Idempotency-Key': idempotencyKey } },
+        }),
+      );
+    },
+    async cancelRun(runId: string) {
+      return unwrap(
+        await client.POST('/v1/admin/catalog-runs/{run_id}/cancel', {
+          params: { path: { run_id: runId } },
+        }),
+      );
+    },
+    async resumeRun(runId: string) {
+      return unwrap(
+        await client.POST('/v1/admin/catalog-runs/{run_id}/resume', {
+          params: { path: { run_id: runId } },
         }),
       );
     },

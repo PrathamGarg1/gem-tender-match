@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from app.jobs.service import JobService
     from app.jobs.worker import Worker
     from app.notifications.service import NotificationService
+    from app.ops.metrics import OpsMetrics
 
 
 @dataclass
@@ -66,6 +67,7 @@ class Container:
     notifications: NotificationService | None = None
     admin_auth: AdminTokenVerifier | None = None
     worker: Worker | None = None
+    metrics: OpsMetrics | None = None
     started: dict[str, bool] = field(default_factory=dict)
     extras: dict[str, Any] = field(default_factory=dict)
 
@@ -141,3 +143,17 @@ def _wire_services(container: Container, overrides: dict[str, Any]) -> None:
     container.reads.on_state = container.jobs.on_read_state
     container.worker = Worker(container, container.jobs, queue)
     container.admin_auth = overrides.pop("admin_auth", None) or AdminTokenVerifier(s)
+    from app.ops.metrics import OpsMetrics, udp_sink
+
+    sink = overrides.pop("metrics_sink", None)
+    if sink is None and s.metrics_emf_endpoint:
+        sink = udp_sink(s.metrics_emf_endpoint)
+    container.metrics = OpsMetrics(container, sink)
+    from app.notifications.service import NotificationService
+
+    if "push_gateway" in overrides:
+        container.notifications = NotificationService(container, overrides.pop("push_gateway"))
+    elif s.push_provider == "sns":
+        from app.notifications.gateway import SnsPushGateway
+
+        container.notifications = NotificationService(container, SnsPushGateway(s))

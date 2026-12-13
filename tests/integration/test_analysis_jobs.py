@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import sqlite3
+import threading
 import time
 import uuid
 from datetime import timedelta
@@ -32,6 +34,19 @@ PREFS = {
     "turnover_lakh": None,
     "experience_years": None,
 }
+
+
+class GatedModel(ScriptedModel):
+    """Holds every model call until the test opens the gate, so batch timing is deterministic."""
+
+    def __init__(self, *replies: Any) -> None:
+        super().__init__(*replies)
+        self.gate = threading.Event()
+
+    async def converse(self, system: str, user: str, *, max_tokens: int) -> Any:
+        while not self.gate.is_set():
+            await asyncio.sleep(0.01)
+        return await super().converse(system, user, max_tokens=max_tokens)
 
 
 def seed(state: FakeGemState, n: int) -> None:
@@ -111,7 +126,7 @@ def test_adaptive_batches_10_20_then_stop_and_privacy(
 ) -> None:
     caplog.set_level(logging.DEBUG)
     seed(gem_state, 25)
-    model = ScriptedModel(routing_model_reply(ranking_reply(strong=1)))
+    model = GatedModel(routing_model_reply(ranking_reply(strong=1)))
     client, _ = make_client(model)
 
     response = start(client)
@@ -129,9 +144,11 @@ def test_adaptive_batches_10_20_then_stop_and_privacy(
 
     # Ranking before the batch is ready is refused without calling the model.
     early = rank(client, job)
-    if early.status_code == 409:
-        assert early.json()["error"]["code"] == "batch_not_ready"
-        assert early.headers["Retry-After"]
+    assert early.status_code == 409
+    assert early.json()["error"]["code"] == "batch_not_ready"
+    assert early.headers["Retry-After"]
+    assert model.calls == []
+    model.gate.set()
 
     state = wait_status(client, job, "batch_ready")
     assert state["processed_count"] == 10 and state["ready_count"] == 10
