@@ -4,7 +4,7 @@ UV := uv --directory $(BACKEND)
 MODEL_DIR ?= .local/models/bge-small-en-v1.5
 
 .PHONY: help install fetch-model backend-format backend-lint backend-typecheck backend-test \
-	openapi openapi-check ts-build ts-test ts-lint ts-typecheck cdk-synth cdk-test \
+	openapi openapi-check ts-build ts-test ts-lint ts-typecheck cdk-synth cdk-test e2e \
 	test lint run-local fake-gem
 
 help:
@@ -64,6 +64,9 @@ cdk-synth:
 
 cdk-test:
 	pnpm --filter @onbusiness/cdk run test
+
+e2e: ts-build
+	$(UV) run pytest -q ../../tests/e2e
 
 lint: backend-lint ts-lint
 test: backend-test ts-test

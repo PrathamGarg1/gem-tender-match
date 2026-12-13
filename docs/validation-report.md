@@ -36,17 +36,102 @@ With credentials from `aws login`, boto3 failed with `MissingDependencyException
 
 ## Local and mocked validation
 
+Run on the build VM (4 vCPU x86_64, Ubuntu, Python 3.12, Node 22, Tesseract 5.3.4) on
+13 Dec 2026 IST. Nothing in this section touched AWS or GeM.
+
+### Test and static-check summary
+
+| Check | Command | Result |
+|---|---|---|
+| Backend unit, integration and end-to-end | `cd services/backend && uv run pytest -q` (with `LITESTREAM` set) | 245 passed |
+| Python format, lint | `make backend-lint` (ruff) | pass |
+| Python types | `make backend-typecheck` (mypy strict, 72 files) | pass |
+| OpenAPI drift | `make openapi-check` | pass |
+| TypeScript format | `pnpm run format:check` | pass |
+| TypeScript lint and types | `pnpm -r run lint`, `pnpm -r run typecheck` | pass |
+| Mobile (jest-expo) | `pnpm --filter @onbusiness/mobile test` | 30 passed |
+| Admin (Vitest) | `pnpm --filter @onbusiness/admin test` | 13 passed |
+| API client, shared types, design tokens | `pnpm -r run test` | 6, 5 and 43 passed |
+| CDK synth with cdk-nag, assertions | `make cdk-synth`, `pnpm --filter @onbusiness/cdk test` | prod and dev synth offline with no unresolved findings; 17 passed |
+| Shell scripts | `shellcheck -x` on deploy, instance and local scripts | pass |
+| Android development build | `eas build --local` equivalent, 13 Dec 2026 | succeeded (15 min 45 s, `app-debug.apk` 278 MB); not installed on a device |
+
+### Per-gate evidence
+
 | Area | Evidence |
 |---|---|
 | GeM list client, limiter, catalog refresh, hybrid search | Gate 1 tests (fake GeM over ASGI) |
 | Document reader, SSRF, extraction, Tesseract OCR | Gate 2 tests (real Tesseract 5.3.4 eng+hin) |
 | Labelled rules, evidence budget, BoQ, model output validation, prompt injection, repair retry, read cache and stale results | Gate 3 tests with a scripted model; no live model output is asserted |
+| Analysis jobs, adaptive batches, ranking, restart recovery, rate limits | Gate 4 tests |
+| Mobile screens, navigation, polling, local-only preferences, deletion | Gate 5 jest tests |
+| SNS push registration, delivery, expiry, unregister | Gate 6 tests with a fake SNS |
+| Admin Cognito PKCE, refresh, rebuild confirmation, cancel and resume | Gate 7 Vitest tests |
+| CDK, cdk-nag, instance bootstrap, Litestream backup and restore, deploy-script guards | Gate 8 tests (real Litestream v0.5.20 against a local file replica) |
+
+### Local end-to-end (Gate 9, local part)
+
+`tests/e2e/test_local_stack.py` starts real Uvicorn servers for the fake GeM (36 tenders with
+real PDFs and BoQ spreadsheets) and the API, and drives them over HTTP. It uses a hashing
+embedder, a scripted model and a fake SNS. Result: 2 passed, three consecutive runs.
+
+- Owner: anonymous admin call is 401; local Cognito-shaped token is accepted. The first refresh
+  finds 36 tenders and readiness turns green.
+- Seller: plain search returns only the matching family. An analysis reads the first ten
+  tenders, including BoQ attachments, and reaches `batch_ready` at 10. The SNS message carries
+  only the job ID. Ranking returns one to three matches from the batch, each with evidence and a
+  labelled EMD.
+- Detail shows evidence, requirements and BoQ rows. A second analysis from the same device gets
+  429 `active_job_exists`. The `/analysis/{id}` fallback page is `no-store` and contains no
+  token. Removing notifications returns 204.
+- Privacy: the search words, a capability phrase, the job token and the device token appear
+  nowhere in the SQLite file or captured logs.
+- Gate metrics: `python -m app.ops.validation` reports 10 `READY` reads, attachments read equal
+  to expected, zero OCR failures and zero failed reads. It lists a bid that was never read under
+  `tenders_not_read`.
+- The built `@onbusiness/api-client` runs the client journey from Node against the same
+  server, as a different device: search, analysis to `batch_ready` (10 processed), rank, and a
+  wrong job token gets 404.
+
+Manual run of `make run-local` with the real bge-small-en-v1.5 model: refresh succeeded with 36
+open tenders; `scripts/deploy/smoke_test.py --local` reported 0 failures. A recorded browser
+walkthrough of the admin dashboard (`admin_catalog_refresh_local.webm`, PR attachment) shows a
+refresh completing and the two-step rebuild confirmation being backed out of.
+
+### Performance (local)
+
+| Measure | Result | Target |
+|---|---|---|
+| Warm search, top 50, 36-tender local stack, client-side over loopback (40 runs) | p50 18.0 ms, p95 20.8 ms | under 50 ms |
+| Same search, server `took_ms` (smoke test) | 10 ms warm; 53 ms for the first search after the process sat idle | |
+| Feed page (20) | p50 1.8 ms, p95 2.0 ms | |
+| Tender detail | p50 2.1 ms, p95 2.4 ms | cached detail under 100 ms |
+| Search at 60,000 open tenders, real query embedder, in-process (100 runs) | p50 32.0 ms, p95 37.7 ms; query embedding p50 4.4 ms | under 50 ms |
+
+Commands: `scripts/local/measure_latency.py` and `scripts/local/bench_search_scale.py`. The
+build VM is likely faster than the t4g.medium (2 Graviton vCPUs), so the figure must be checked
+on the instance against the real catalog (live check 11). If it exceeds 50 ms there, the first lever is the
+lexical candidate count (`LEXICAL_TOP`, 200). Cold first-ten read time, scan-heavy jobs and
+final ranking time depend on GeM and Bedrock and are measured in Gate A and Gate B.
 
 ## Live checks still to run
 
-| Check | Where | Command or procedure |
-|---|---|---|
-| GeM list endpoint contract probe | ap-south-1 EC2 after deploy | To be added with Gate 9 |
-| Gate A: five real tenders | ap-south-1 deployment | Gate 9 |
-| Gate B: fifty real tenders | ap-south-1 deployment | Gate 9 |
-| Push delivery (FCM, APNs) | Devices with the store builds | Gate 6 and Gate 9 |
+Nothing below has been run. Each needs the owner's credentials or devices and runs in this
+order after deployment (`docs/aws-deployment.md` has the full procedure and the values only
+the owner can provide):
+
+| # | Check | Command or procedure | Pass condition |
+|---|---|---|---|
+| 1 | CDK bootstrap, diff and deploy | `scripts/deploy/bootstrap.sh`, `deploy.sh` | Both stacks `CREATE_COMPLETE`; diff reviewed |
+| 2 | Image build and release | `build_and_push_image.sh`, `update_instance.sh` | `/v1/health/ready` 200 behind the ALB (after step 5) |
+| 3 | Admin user and MFA | `create_admin_user.sh <email>`, first sign-in with TOTP | Dashboard loads, `/v1/admin/me` shows `admins` |
+| 4 | GeM contract probe from the Elastic IP | `gem_probe.sh` | List page parses; main PDF fetched; record result honestly, including blocks |
+| 5 | First catalog refresh | Admin dashboard | Succeeded; open tenders in the tens of thousands; readiness 200 |
+| 6 | Public smoke test | `scripts/deploy/smoke_test.py https://<domain>` | 0 failures |
+| 7 | Bedrock from the instance role | One analysis from the app; app logs show token usage | Reads reach `READY` with AI fields |
+| 8 | Push delivery | `docs/push-setup.md`, then an analysis on an Android and an iOS device with store-signed builds | Notification arrives and opens the analysis |
+| 9 | Backup restore test | `verify_backup.sh` | Restore and `integrity_check` pass; alarm stays OK |
+| 10 | CloudTrail | `docs/operations.md`, "Verifying CloudTrail" | A trail is logging in ap-south-1 |
+| 11 | Search latency on the instance | The smoke test prints the server search time (`took_ms`) for a real search over the full catalog; repeat a few queries | Under 50 ms warm |
+| 12 | Gate A, five real tenders | `docs/validation-templates.md`, `validation_report.sh` | All rows pass |
+| 13 | Gate B, fifty real tenders | `docs/validation-templates.md`, `validation_report.sh` | Passes with no missed relevant attachment; required before production readiness |

@@ -127,6 +127,7 @@ export function Catalog({ api }: { api: Api }) {
 
   const status = data.status;
   const resumable = data.runs.filter((r) => r.resumable && !isActive(r));
+  const shown = current ?? data.runs[0] ?? null;
 
   return (
     <>
@@ -234,11 +235,11 @@ export function Catalog({ api }: { api: Api }) {
         ) : null}
       </section>
 
-      {current ? (
+      {shown ? (
         <section className="card" aria-labelledby="run-title">
-          <h2 id="run-title">Current run</h2>
-          <RunFacts run={current} />
-          {current.status === 'running' ? (
+          <h2 id="run-title">{current ? 'Current run' : 'Last run'}</h2>
+          <RunFacts run={shown} />
+          {current?.status === 'running' ? (
             confirmCancel ? (
               <div className="confirm" role="alertdialog" aria-labelledby="cancel-title">
                 <p id="cancel-title">

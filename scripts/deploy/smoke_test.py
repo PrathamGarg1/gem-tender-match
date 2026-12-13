@@ -80,7 +80,10 @@ class Smoke:
             raise Warning("search unavailable (503); expected before the first catalog refresh")
         expect(r.status_code == 200, f"status {r.status_code}")
         body = r.json()
-        return f"{len(body['candidates'])} candidates, catalog {body['catalog_version']}"
+        return (
+            f"{len(body['candidates'])} candidates, catalog {body['catalog_version']}, "
+            f"server search time {body['took_ms']} ms"
+        )
 
     def public_pages(self) -> str:
         for path in ("/privacy", "/.well-known/assetlinks.json", "/.well-known/apple-app-site-association"):

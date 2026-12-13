@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,7 @@ from app.db.database import iso, utcnow
 from app.documents.reader import ReadError
 from app.jobs.detail import load_detail
 from app.jobs.states import ReadState
+from app.ops.validation import gate_report
 
 BID = "GEM/2026/B/7000001"
 SPEC_LINES = [
@@ -166,6 +168,10 @@ async def test_full_read_ready_with_rules_boq_model_and_evidence(make: Any, gem_
     assert boq_ref.sheet == "BoQ" and boq_ref.row == 2 and boq_ref.file_type == "xlsx"
     assert not detail.flags.model_incomplete and not detail.flags.stale
     assert [a.role for a in detail.attachments] == ["main", "attachment"]
+    with sqlite3.connect(c.settings.database_path) as conn:
+        report = gate_report(conn, [BID])
+    assert report["ai"]["unsupported_claims_dropped"] == 1
+    assert report["attachments"]["read"] == report["attachments"]["expected"] == 1
 
     with c.db.read() as conn:
         usage = conn.execute("SELECT * FROM ai_usage_daily").fetchone()

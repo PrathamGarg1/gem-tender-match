@@ -38,6 +38,62 @@ Logs: `/onbusiness-gem/<env>/app` (container), `/onbusiness-gem/<env>/system` (h
 scripts and backup verification), `/onbusiness-gem/<env>/metrics` (EMF). Logs never contain
 search text, preferences, job tokens or request bodies.
 
+## Daily catalog refresh
+
+Nothing refreshes the catalog automatically. Once a day, ideally in the morning IST:
+
+1. Sign in to `https://<domain>/admin/` (Cognito, TOTP).
+2. Check **Last successful refresh**. A red banner appears once it is older than 24 hours;
+   search then warns that results may include closed tenders.
+3. Press **Refresh GeM and update index**. The **Current run** card shows the phase (reading
+   GeM list pages, embedding, building the index, publishing), the GeM page and counts. A
+   refresh of roughly 40,000 open tenders mostly re-reads list pages at 2 requests per second.
+   Only new and changed tenders are re-embedded.
+4. When it finishes, the card becomes **Last run** with **Succeeded**, and **Open tenders**
+   and **Index version** change. Search keeps serving the previous index until the new one
+   is published, so users see no gap.
+
+A run that ends **Failed** shows its error code on the **Last run** card. See the playbook
+below.
+
+## Full rebuild and recovery
+
+Use **Full index rebuild** only when the index is suspect: after an embedding model change,
+after `index_check_failed`, or when search results look wrong for tenders that are clearly
+open. It re-reads every open tender and re-embeds all of them. It takes much longer than a
+refresh, and the old index keeps serving until it finishes. The dashboard asks you to type
+`REBUILD` and then confirm again.
+
+- **Cancel**: **Cancel run** stops after the current step. The run can be resumed for 24
+  hours.
+- **Interrupted** (application restart or instance replacement during a run): the run appears
+  under **Resume an interrupted run** and continues from its last checkpointed GeM page.
+- Only one refresh or rebuild runs at a time. A second start returns "Another catalog run is
+  already active."
+- Resumable runs older than 24 hours cannot be resumed. Start a new refresh instead.
+
+## Incident and retry playbook
+
+Analysis reads retry by themselves 60 s, 10 min and 1 h after a retryable failure (network
+error, timeout, open circuit), then fail. A failed read shows as "could not be read" in the app,
+and the other candidates continue. Catalog list pages use the same delays, showing
+**Waiting to retry GeM** in the dashboard.
+
+| Symptom                                                       | Likely cause                                                   | What to do                                                                                                                                                      |
+| ------------------------------------------------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Refresh failed with `circuit_open`, `login_page` or `html_response` | GeM served a bot or interstitial page; the circuit stays open 30 minutes | Wait 30 minutes, then resume or start again. If it repeats, run `scripts/deploy/gem_probe.sh` from the instance and compare with `docs/gem-endpoints.md`        |
+| Refresh failed with `schema_drift` or `list_not_json`         | GeM changed the list response                                  | Do not retry repeatedly. Run `gem_probe.sh`, update `app/gem/listing.py` and its fixture, release a new image                                                   |
+| Refresh failed with `network_error` or `timeout` after retries | GeM outage or egress problem                                  | Check `https://bidplus.gem.gov.in` from a browser in India; resume later                                                                                        |
+| Refresh failed with `embedding_model_unavailable` or `index_check_failed` | Image built without the model, or a bad index           | Check the image tag, rebuild the image with `make fetch-model` artifacts, then run a full rebuild                                                               |
+| `oldest-queued-read` alarm                                    | GeM circuit open, Bedrock throttling, or a long OCR backlog    | App logs (`/onbusiness-gem/<env>/app`) filtered on `error_code`; reads recover on their own once the cause clears                                                |
+| Many `MODEL_INCOMPLETE` reads                                 | Bedrock throttling, daily token limit reached, or `max_tokens` | Check `ai_usage_daily` and Bedrock service quotas in us-east-1; labelled rules still show; raise `BEDROCK_DAILY_*_TOKEN_LIMIT` only after checking cost        |
+| Many `OCR_INCOMPLETE` reads                                   | Scanned PDFs Tesseract cannot read                             | Expected for poor scans; the app marks them incomplete. Check the `memory` alarm if OCR processes are being killed                                              |
+| Search returns nothing; `/v1/health/ready` is 503              | No index has ever been published, or the model failed to load  | The `checks` object in `/v1/health/ready` shows which check fails; run a refresh                                                                                |
+| 429 responses reported by users                               | Per-device limits (60 searches a minute, 3 analyses an hour, 1 active analysis), `queue_full` or `daily_ai_budget_reached` | Expected abuse protection; limits are settings, change them only with a new release                                                                             |
+
+Collect figures for a live check with `python -m app.ops.validation` inside the container (see
+`docs/validation-templates.md`).
+
 ## Deploying and rolling back
 
 See `docs/aws-deployment.md`: `build_and_push_image.sh`, then `update_instance.sh`; roll back

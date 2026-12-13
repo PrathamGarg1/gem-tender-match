@@ -99,3 +99,73 @@ def test_restore_rejects_malformed_timestamp(tmp_path: Path) -> None:
     )
     assert proc.returncode == 2
     assert "RFC 3339" in proc.stderr
+
+
+def test_validation_report_rejects_anything_but_bid_numbers(tmp_path: Path) -> None:
+    bids = tmp_path / "bids.txt"
+    bids.write_text("GEM/2026/B/123\nGEM/2026/B/1; reboot\n")
+    code, err, calls = run("validation_report.sh", tmp_path, {"ENV_NAME": "prod"}, args=(str(bids),))
+    assert code == 2
+    assert "Not a GeM bid number: GEM/2026/B/1;reboot" in err
+    assert calls == ""
+
+
+def test_validation_report_remote_command_runs_the_read_only_report(tmp_path: Path) -> None:
+    """The exact SSM command string, run by a shell with a stand-in for docker, reads the report."""
+    import json
+    import sqlite3
+    import sys
+
+    from app.db.database import Database
+
+    db = tmp_path / "app.db"
+    Database(db).migrate()
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "INSERT INTO tender_reads (bid_number, listing_revision, state, duration_ms, updated_at) "
+            "VALUES ('GEM/2026/B/7', 'r', 'READY', 1200, 'now')"
+        )
+    bids = tmp_path / "bids.txt"
+    bids.write_text("GEM/2026/B/7\r\n\nGEM/2026/R/8\n")
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    calls = tmp_path / "calls.log"
+    scripts = {
+        "aws": f"""echo "$*" >> "{calls}"
+case "$1 $2" in
+  "sts get-caller-identity") echo 439446323592 ;;
+  "cloudformation describe-stacks") echo i-0123 ;;
+  "ssm send-command") echo cmd-1 ;;
+  "ssm get-command-invocation") case "$*" in *Status*) echo Success ;; *) echo ok ;; esac ;;
+esac""",
+        "docker": 'shift 3; exec "$@"',
+    }
+    for name, body in scripts.items():
+        path = bin_dir / name
+        path.write_text(f"#!/bin/bash\n{body}\n")
+        path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    env = {"PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(tmp_path), "ENV_NAME": "prod"}
+    proc = subprocess.run(
+        ["bash", str(DEPLOY / "validation_report.sh"), str(bids)],
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode == 0, proc.stderr
+    sent = [line for line in calls.read_text().splitlines() if line.startswith("ssm send-command")]
+    assert len(sent) == 2
+    parameters = sent[0].split("--parameters ", 1)[1].split(" --query", 1)[0]
+    remote = json.loads(parameters.split("commands=[", 1)[1].split("],executionTimeout", 1)[0])
+
+    python_dir = str(Path(sys.executable).parent)
+    remote_env = {**env, "PATH": f"{bin_dir}:{python_dir}:{os.environ['PATH']}", "DATABASE_PATH": str(db)}
+    out = subprocess.run(
+        ["sh", "-c", remote], env=remote_env, capture_output=True, text=True, timeout=60, check=True
+    )
+    summary = json.loads(out.stdout)
+    assert summary["tenders_requested"] == 2 and summary["tenders_read"] == 1
+    assert summary["tenders_not_read"] == ["GEM/2026/R/8"]
+    assert "tenders" not in summary

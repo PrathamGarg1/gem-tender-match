@@ -113,6 +113,10 @@ export ALARM_EMAIL=ops@example.in   # optional
 
    Record each result, with who ran it and when, in `docs/validation-report.md`.
 
+10. Run live Gate A (five tenders), then Gate B (fifty tenders) using
+    `docs/validation-templates.md` and `scripts/deploy/validation_report.sh`. Production
+    readiness is declared only after Gate B passes.
+
 ## Releasing a new version
 
 ```bash

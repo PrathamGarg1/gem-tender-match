@@ -106,11 +106,16 @@ Legend: `[x]` done and verified locally, `[ ]` not done, `[~]` in progress, `[bl
 - [x] Docs: `docs/aws-deployment.md`, `docs/operations.md`, `docs/cost.md` (Price List API rates, about $60 a month fixed plus Bedrock usage)
 - [blocked] `cdk bootstrap`, deploy, image push and every live check: need the owner's domain, hosted zone and AWS credentials
 
-## Gate 9: end-to-end validation
+## Gate 9: end-to-end validation (local part complete; live gates need the deployed stack)
 
-- [ ] Local fake-GeM end-to-end
-- [blocked] Five-tender live gate (needs deployed stack, Bedrock access, GeM reachability)
-- [blocked] Fifty-tender live gate
+- [x] Local fake-GeM end-to-end over real HTTP servers: owner refresh, seller search, analysis, push, ranking, detail with evidence and BoQ, one-active-analysis limit, notification removal, privacy checks on the database and logs, and the generated TypeScript client from Node - `tests/e2e/test_local_stack.py` (also run in CI after the TypeScript build)
+- [x] `make run-local`: fake GeM with 36 demo tenders, local JWKS and the API with the real embedding model; local admin tokens from `scripts/local/dev_admin_token.py`; smoke test `--local` passes; recorded admin dashboard walkthrough
+- [x] Gate A/B tooling: `python -m app.ops.validation` (read-only figures per tender and overall) and `scripts/deploy/validation_report.sh` (through SSM in chunks); templates in `docs/validation-templates.md`; unsupported model claims dropped per read are now stored for it
+- [x] Admin dashboard shows the last finished run (state and error code) when nothing is running
+- [x] Performance measured locally (warm search p95 20.8 ms; 60,000-tender search p95 37.7 ms on the build VM); `scripts/local/measure_latency.py`, `scripts/local/bench_search_scale.py`
+- [x] Docs: `docs/validation-report.md` (all results, live checks in order), `docs/local-development.md`, `docs/environment.md`, `docs/privacy.md`, catalog refresh, rebuild and incident playbook in `docs/operations.md`
+- [blocked] Five-tender live gate (needs the deployed stack and GeM reachable from the instance)
+- [blocked] Fifty-tender live gate; production readiness cannot be declared before it passes
 
 ## Assumptions
 
@@ -174,6 +179,10 @@ Decisions made without asking, per the owner's instruction to proceed with sensi
 | CloudTrail | Not created by default (most accounts already have a trail); `CREATE_CLOUD_TRAIL=true` adds a multi-region trail with file validation into its own bucket. |
 | Cognito plan | Essentials feature plan; the Plus plan (cdk-nag COG8) is acknowledged as unnecessary for one owner account with required TOTP. |
 | Alarm e-mail | Optional `ALARM_EMAIL`; without it alarms go only to the SNS topic. |
+| E2E second device | The Node client journey sends its own `X-Forwarded-For`, as a second phone behind the ALB would, because one device may have only one active analysis. |
+| Gate metrics source | Gate A/B figures come from what the backend stores per read (`tender_reads`, `tender_files`, `work_leases`); rule accuracy and missed attachments are checked by hand against the PDFs. |
+| Search latency target | Measured client-side on loopback locally and by `took_ms` on the instance; the 50 ms target applies to warm searches. |
+| Local admin sign-in | Cognito hosted UI cannot run locally; local admin tokens are signed by a throwaway key under `.local/dev-admin/` and served through a localhost JWKS. Production refuses non-HTTPS JWKS URLs. |
 | Request HMAC rotation | Rotating the request secret invalidates idempotency de-duplication across the restart and stored device-token digests; devices re-register on their next analysis. Rotate it only on suspected exposure. |
 
 ## Environment notes

@@ -290,6 +290,16 @@ describe('catalog screen', () => {
     await waitFor(() => expect(api.cancelRun).toHaveBeenCalledWith('run-1'));
   });
 
+  it('shows how the last run ended once nothing is running, without a cancel control', async () => {
+    const failed = run({ status: 'failed', phase: 'walk', error_code: 'gem_unavailable' });
+    const api = fakeApi(runs(null, [failed]));
+    render(<Catalog api={asApi(api)} />);
+    expect(await screen.findByRole('heading', { name: 'Last run' })).toBeInTheDocument();
+    expect(screen.getByTestId('run-state')).toHaveTextContent('Failed (gem_unavailable)');
+    expect(screen.queryByRole('button', { name: 'Cancel run' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Refresh GeM and update index' })).toBeEnabled();
+  });
+
   it('resumes an interrupted run from its checkpoint', async () => {
     const interrupted = run({ run_id: 'run-0', status: 'interrupted', resumable: true, page: 18 });
     const api = fakeApi(runs(null, [interrupted]));

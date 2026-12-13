@@ -259,6 +259,7 @@ class TenderReadService:
             "conflicts": conflicts,
             "source_incomplete": bundle.source_incomplete,
             "main_pdf_url": bundle.main_pdf_url,
+            "unsupported_claims_dropped": dropped,
         }
         now = utcnow()
         with self.c.db.write() as conn:
