@@ -64,6 +64,12 @@ class Settings(BaseSettings):
     mobile_deep_link_scheme: str = "onbusinessgem"
     admin_static_dir: Path | None = None
     privacy_policy_url: str | None = None
+    ios_team_id: str | None = None
+    ios_bundle_identifier: str = "in.onbusiness.gemtendermatch"
+    android_application_id: str = "in.onbusiness.gemtendermatch"
+    android_cert_sha256: str = Field(
+        default="", description="Comma-separated signing certificate SHA-256 fingerprints"
+    )
 
     gem_user_agent: str = DEFAULT_GEM_USER_AGENT
     gem_bidplus_base_url: str = "https://bidplus.gem.gov.in"

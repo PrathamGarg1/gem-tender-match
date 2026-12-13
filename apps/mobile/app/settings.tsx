@@ -6,7 +6,9 @@ import * as WebBrowser from 'expo-web-browser';
 import { clearCachedRecommendations } from '../src/analysis';
 import { AppButton, AppText, Banner, Card, SectionTitle } from '../src/components/ui';
 import { appVersion, config } from '../src/config';
-import { deleteAllLocalData } from '../src/storage';
+import { useApi } from '../src/api';
+import { revokeJobNotifications } from '../src/notifications';
+import { deleteAllLocalData, loadPushRegistration } from '../src/storage';
 import { useTheme } from '../src/theme';
 
 type Permission = 'granted' | 'denied' | 'undetermined';
@@ -19,15 +21,29 @@ const PERMISSION_TEXT: Record<Permission, string> = {
 
 export default function Settings() {
   const router = useRouter();
+  const api = useApi();
   const { spacing } = useTheme();
   const [permission, setPermission] = useState<Permission>('undetermined');
+  const [registered, setRegistered] = useState(false);
+  const [revoking, setRevoking] = useState(false);
   const [deleted, setDeleted] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
       void Notifications.getPermissionsAsync().then((p) => setPermission(p.status as Permission));
+      void loadPushRegistration().then((push) => setRegistered(Boolean(push?.jobIds.length)));
     }, []),
   );
+
+  const turnOffNotifications = async () => {
+    setRevoking(true);
+    try {
+      await revokeJobNotifications(api);
+      setRegistered(false);
+    } finally {
+      setRevoking(false);
+    }
+  };
 
   const confirmDelete = () => {
     Alert.alert(
@@ -40,7 +56,9 @@ export default function Settings() {
           style: 'destructive',
           onPress: () => {
             void (async () => {
+              await revokeJobNotifications(api);
               await deleteAllLocalData();
+              setRegistered(false);
               clearCachedRecommendations();
               setDeleted(true);
             })();
@@ -62,6 +80,17 @@ export default function Settings() {
             kind="secondary"
             label="Open phone settings"
             onPress={() => void Linking.openSettings()}
+          />
+        ) : null}
+        {registered ? (
+          <AppButton
+            testID="revoke-notifications"
+            kind="secondary"
+            icon="notifications-off-outline"
+            label="Stop notifications for current analyses"
+            accessibilityHint="Removes this phone's notification registration from our server"
+            busy={revoking}
+            onPress={() => void turnOffNotifications()}
           />
         ) : null}
       </Card>

@@ -8,6 +8,7 @@ import {
   best,
   installApi,
   jobState,
+  notificationState,
   recommendation,
   resetDevice,
   searchResponse,
@@ -78,6 +79,32 @@ describe('seller preferences', () => {
     const stored = JSON.parse(secureStore().get(`job.${JOB_ID}`) ?? '{}');
     expect(stored.token).toBe(JOB_TOKEN);
     expect(api.rank).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(api.registerNotification).toHaveBeenCalledTimes(1));
+    const [jobId, token, registration] = api.registerNotification.mock.calls[0]!;
+    expect([jobId, token]).toEqual([JOB_ID, JOB_TOKEN]);
+    expect(registration).toEqual({
+      platform: expect.stringMatching(/^(android|ios_sandbox)$/),
+      native_device_token: 'native-device-token-123456',
+    });
+    await waitFor(() => expect(secureStore().has('push.v1')).toBe(true));
+    const push = secureStore().get('push.v1') ?? '';
+    expect(JSON.parse(push).jobIds).toEqual([JOB_ID]);
+    expect(push).not.toContain('native-device-token');
+  });
+
+  it('keeps working without notifications when permission is denied', async () => {
+    const api = installApi();
+    notificationState().requestResult = 'denied';
+    api.search.mockResolvedValue(searchResponse(50, true));
+    api.job.mockResolvedValue(jobState('processing', 10, 2));
+    const router = await renderRouter('./app', { initialUrl: '/preferences?q=RO%20plant' });
+    await fireEvent.press(await screen.findByTestId('prefs-submit'));
+    await waitFor(() => expect(router.getPathname()).toBe(`/analysis/${JOB_ID}`));
+    await waitFor(() => expect(notificationState().permission).toBe('denied'));
+    expect(api.registerNotification).not.toHaveBeenCalled();
+    expect(secureStore().has('push.v1')).toBe(false);
+    expect(await screen.findByTestId('progress-title')).toBeTruthy();
   });
 
   it('shows the friendly abuse-limit message and does not navigate', async () => {
@@ -97,6 +124,7 @@ describe('analysis progress and adaptive expansion', () => {
   it('polls, ranks once per ready batch with local preferences, expands and shows the best three', async () => {
     const api = installApi();
     await storeJob();
+    notificationState().permission = 'granted';
     secureStore().set('prefs.v1', JSON.stringify(PREFS));
     api.job
       .mockResolvedValueOnce(jobState('processing', 10, 3))
@@ -134,6 +162,9 @@ describe('analysis progress and adaptive expansion', () => {
     expect(await screen.findByTestId('expanding')).toHaveTextContent(
       /Reading candidates 11-20 next/,
     );
+    // The server forgets a registration once it notifies, so each expansion batch registers again.
+    await waitFor(() => expect(api.registerNotification).toHaveBeenCalledTimes(1));
+    expect(api.registerNotification.mock.calls[0]![0]).toBe(JOB_ID);
 
     await advance(2000);
     expect(await screen.findByTestId('progress-title')).toHaveTextContent(

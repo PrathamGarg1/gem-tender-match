@@ -8,6 +8,7 @@ import {
   type SellerPreferences,
 } from '@onbusiness/api-client';
 import { friendlyError, type LocalSellerPreferences } from '@onbusiness/shared-types';
+import { registerForJobNotifications } from './notifications';
 import { forgetJob, loadJob, loadPreferences, type StoredJob } from './storage';
 
 export const POLL_MS = 2000;
@@ -96,6 +97,7 @@ export function useAnalysis(api: Api, jobId: string): AnalysisState & { retry: (
           return null;
         }
         setState((s) => ({ ...s, phase: 'processing', best: result, error: null }));
+        void registerForJobNotifications(api, jobId, token, { prompt: false });
         return (result.retry_after_seconds ?? 2) * 1000;
       } catch (e) {
         const err = asError(e);

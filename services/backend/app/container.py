@@ -141,3 +141,11 @@ def _wire_services(container: Container, overrides: dict[str, Any]) -> None:
     container.reads.on_state = container.jobs.on_read_state
     container.worker = Worker(container, container.jobs, queue)
     container.admin_auth = overrides.pop("admin_auth", None) or AdminTokenVerifier(s)
+    from app.notifications.service import NotificationService
+
+    if "push_gateway" in overrides:
+        container.notifications = NotificationService(container, overrides.pop("push_gateway"))
+    elif s.push_provider == "sns":
+        from app.notifications.gateway import SnsPushGateway
+
+        container.notifications = NotificationService(container, SnsPushGateway(s))

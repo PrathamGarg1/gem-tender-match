@@ -1,8 +1,17 @@
 import { useEffect, useRef } from 'react';
+import { Platform } from 'react-native';
+import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
 import { router, useRootNavigationState } from 'expo-router';
+import type { Api } from '@onbusiness/api-client';
 import { parseJobDeepLink } from '@onbusiness/shared-types';
 import { config } from './config';
+import {
+  clearPushRegistration,
+  loadJob,
+  loadPushRegistration,
+  savePushRegistration,
+} from './storage';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -43,4 +52,70 @@ export function useNotificationRouting(): void {
     const timer = setTimeout(() => router.push(`/analysis/${encodeURIComponent(jobId)}`), 0);
     return () => clearTimeout(timer);
   }, [navigationReady, response]);
+}
+
+export type RegistrationOutcome = 'registered' | 'denied' | 'unsupported' | 'failed';
+
+export const ANDROID_CHANNEL_ID = 'analysis-ready';
+
+function pushPlatform(): 'android' | 'ios' | 'ios_sandbox' | null {
+  if (Platform.OS === 'android') return 'android';
+  if (Platform.OS === 'ios') return config.apnsEnvironment === 'production' ? 'ios' : 'ios_sandbox';
+  return null;
+}
+
+/**
+ * Ask the server to notify this phone when the job's batch is ready. The server forgets the
+ * registration after notifying, so this is called again for each expansion batch.
+ * Never throws: notifications are optional and the app keeps polling while open.
+ */
+export async function registerForJobNotifications(
+  api: Api,
+  jobId: string,
+  jobToken: string,
+  { prompt }: { prompt: boolean },
+): Promise<RegistrationOutcome> {
+  const platform = pushPlatform();
+  if (!Device.isDevice || !platform) return 'unsupported';
+  try {
+    if (platform === 'android') {
+      await Notifications.setNotificationChannelAsync(ANDROID_CHANNEL_ID, {
+        name: 'Analysis ready',
+        importance: Notifications.AndroidImportance.HIGH,
+      });
+    }
+    let { status } = await Notifications.getPermissionsAsync();
+    if (status === 'undetermined' && prompt) {
+      ({ status } = await Notifications.requestPermissionsAsync());
+    }
+    if (status !== 'granted') return 'denied';
+    const device = await Notifications.getDevicePushTokenAsync();
+    if (typeof device.data !== 'string' || !device.data) return 'unsupported';
+    await api.registerNotification(jobId, jobToken, {
+      platform,
+      native_device_token: device.data,
+    });
+    const current = await loadPushRegistration();
+    const jobIds = [jobId, ...(current?.jobIds ?? []).filter((id) => id !== jobId)].slice(0, 10);
+    await savePushRegistration({ jobIds, platform, registeredAt: new Date().toISOString() });
+    return 'registered';
+  } catch {
+    return 'failed';
+  }
+}
+
+/** Remove every server-side notification registration this phone made, then forget them locally. */
+export async function revokeJobNotifications(api: Api): Promise<void> {
+  const current = await loadPushRegistration();
+  if (!current) return;
+  for (const jobId of current.jobIds) {
+    const job = await loadJob(jobId);
+    if (!job) continue;
+    try {
+      await api.unregisterNotification(jobId, job.token);
+    } catch {
+      // Expired or unknown jobs have nothing left to remove; the server also expires targets within 24 hours.
+    }
+  }
+  await clearPushRegistration();
 }

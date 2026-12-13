@@ -70,10 +70,15 @@ Legend: `[x]` done and verified locally, `[ ]` not done, `[~]` in progress, `[bl
 - [x] Jest (28 tests), `tsc --noEmit`, `expo-doctor` 20/20, Hermes export for Android and iOS, `expo prebuild` in CI; EAS profiles `development`, `development-simulator`, `preview`, `production`
 - [x] Store submission notes and app privacy answers in `docs/store-submission.md`; run instructions in `docs/mobile.md`
 
-## Gate 6: notifications
+## Gate 6: notifications (complete, live delivery pending credentials)
 
-- [ ] Native token registration, SNS endpoint reconciliation, publish, expiry
-- [ ] SNS platform application provisioning script
+- [x] `PUT` and `DELETE /v1/analysis-jobs/{id}/notification` with the job token; device token stored only as a keyed digest plus the SNS endpoint ARN; target expiry at most 24 hours - `tests/integration/test_notifications.py`
+- [x] AWS endpoint reconciliation (create, get attributes, recreate when deleted, set token and `Enabled=true`), minimal payload (job ID and deep link only) with GCM, APNS and APNS_SANDBOX keys, transient retry up to 3 times, invalid or disabled endpoints deleted
+- [x] Worker delivers when a batch becomes ready and removes the link; expired, disabled and unreferenced targets are purged with their SNS endpoints
+- [x] Mobile: permission prompt when analysis starts, native token via `getDevicePushTokenAsync`, re-registration for each expansion batch, notification tap routing by job ID only, "Stop notifications" and delete-my-data revoke the server registration
+- [x] Owner script `scripts/deploy/configure_sns_platform_apps.py` (dry run by default): reads FCM and APNs credentials from Secrets Manager, creates or updates GCM, APNS_SANDBOX and APNS platform applications, writes only their ARNs to SSM - `tests/unit/test_configure_sns_script.py`; guide in `docs/push-setup.md`
+- [x] Public pages on the API domain: `/privacy`, `/.well-known/apple-app-site-association`, `/.well-known/assetlinks.json`, and an `/analysis/{id}` fallback page - `tests/contract/test_public_pages.py`
+- [blocked] Live device delivery: needs the owner's Firebase project, APNs key, and a deployed stack
 
 ## Gate 7: admin
 
@@ -130,6 +135,10 @@ Decisions made without asking, per the owner's instruction to proceed with sensi
 | App identifiers | Default bundle identifier and Android application ID `in.onbusiness.gemtendermatch`, overridable with `IOS_BUNDLE_IDENTIFIER` and `ANDROID_APPLICATION_ID`. |
 | When analysis starts | Analysis starts when the seller submits the Preferences sheet from Results; the search is repeated with `start_analysis=true` and an Idempotency-Key. |
 | Recent searches | The last 8 searches, on the phone only. |
+| Push re-registration | The server removes a job's push link after notifying, so the app registers again after each `expanding` rank response. Registration never blocks the analysis; a denied permission or `push_unavailable` only means the app keeps polling. |
+| Push credential locations | Secrets `/onbusiness/gem-tender-match/{env}/push/fcm-service-account` and `/push/apns-token-key`; ARN parameters `/onbusiness/gem-tender-match/{env}/sns/{android,ios-sandbox,ios}-platform-application-arn`; platform applications named `onbusiness-gem-{env}-{android,ios-sandbox,ios}`. |
+| App-link association | `IOS_TEAM_ID` and `ANDROID_CERT_SHA256` (comma-separated fingerprints) settings fill the association files; both are empty until the owner supplies them, in which case the files list no apps and only the custom scheme works. |
+| Privacy policy | Served by the API at `/privacy` from the backend source, so it changes only through review. |
 | iOS push environments | Platform value `ios_sandbox` for development builds and `ios` for TestFlight/App Store builds. |
 
 ## Environment notes

@@ -12,6 +12,7 @@ import {
 import { useApi } from '../src/api';
 import { Chip, Field, TriChoice, parseWholeNumber } from '../src/components/form';
 import { AppButton, AppText, Banner, Card, Skeleton } from '../src/components/ui';
+import { registerForJobNotifications } from '../src/notifications';
 import { loadPreferences, saveJob, savePreferences } from '../src/storage';
 import { useTheme } from '../src/theme';
 
@@ -100,6 +101,7 @@ export default function Preferences() {
         expiresAt: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
       });
       router.replace(`/analysis/${encodeURIComponent(job.job_id)}`);
+      void registerForJobNotifications(api, job.job_id, job.job_token, { prompt: true });
     } catch (e) {
       const err = e instanceof ApiClientError ? e : null;
       const wait = err?.retryAfterSeconds

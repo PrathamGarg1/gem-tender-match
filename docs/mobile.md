@@ -20,7 +20,7 @@ All local state is in Expo SecureStore (`AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`, e
 - `prefs.v1`: seller preferences. Sent only in the body of `POST /v1/analysis-jobs/{id}/rank`.
 - `recent.v1`: up to 8 recent searches. Never sent anywhere.
 - `job.{id}` and `jobs.v1`: up to 5 job IDs with their job tokens. The token is sent only in the `X-Job-Token` header.
-- `push.v1`: which job the device is registered for notifications.
+- `push.v1`: which jobs this phone registered for a ready notification (job IDs and platform only; the device token is not stored).
 
 Best-three results are cached in memory for the app session only. "Delete my data" in Settings removes all of the above and clears the memory cache.
 

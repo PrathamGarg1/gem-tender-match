@@ -27,7 +27,8 @@ export interface StoredJob {
 }
 
 export interface StoredPush {
-  jobId: string;
+  /** Jobs registered for a ready notification; the device token itself is never stored here. */
+  jobIds: string[];
   platform: 'android' | 'ios' | 'ios_sandbox';
   registeredAt: string;
 }

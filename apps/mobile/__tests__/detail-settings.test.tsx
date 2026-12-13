@@ -5,6 +5,7 @@ import type { TenderDetail } from '@onbusiness/api-client';
 import { jobIdFromNotification } from '../src/notifications';
 import {
   JOB_ID,
+  JOB_TOKEN,
   bid,
   installApi,
   jobState,
@@ -227,12 +228,25 @@ describe('settings and privacy', () => {
     expect(screen.getByTestId('app-version')).toHaveTextContent(/Not affiliated with GeM/);
   });
 
+  it('stops notifications by removing the server registration', async () => {
+    const api = installApi();
+    await storeJob();
+    notificationState().permission = 'granted';
+    secureStore().set('push.v1', JSON.stringify({ jobIds: [JOB_ID], platform: 'android' }));
+    await renderRouter('./app', { initialUrl: '/settings' });
+    await fireEvent.press(await screen.findByTestId('revoke-notifications'));
+    await waitFor(() => expect(screen.queryByTestId('revoke-notifications')).toBeNull());
+    expect(api.unregisterNotification).toHaveBeenCalledWith(JOB_ID, JOB_TOKEN);
+    expect(secureStore().has('push.v1')).toBe(false);
+    expect(secureStore().has(`job.${JOB_ID}`)).toBe(true);
+  });
+
   it('deletes searches, preferences, job tokens and push records from the device', async () => {
-    installApi();
+    const api = installApi();
     await storeJob();
     secureStore().set('prefs.v1', '{"capabilities":"x"}');
     secureStore().set('recent.v1', '["RO"]');
-    secureStore().set('push.v1', '{"jobId":"x"}');
+    secureStore().set('push.v1', JSON.stringify({ jobIds: [JOB_ID], platform: 'android' }));
     const alert = jest.spyOn(Alert, 'alert').mockImplementation((_t, _m, buttons) => {
       buttons?.find((b) => b.style === 'destructive')?.onPress?.();
     });
@@ -240,6 +254,7 @@ describe('settings and privacy', () => {
     await fireEvent.press(await screen.findByTestId('delete-data'));
     expect(await screen.findByTestId('deleted')).toBeTruthy();
     expect([...secureStore().keys()]).toEqual([]);
+    expect(api.unregisterNotification).toHaveBeenCalledWith(JOB_ID, JOB_TOKEN);
     alert.mockRestore();
   });
 });

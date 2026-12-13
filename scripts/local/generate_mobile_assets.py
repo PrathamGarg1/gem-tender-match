@@ -48,7 +48,13 @@ def fit_font(draw: ImageDraw.ImageDraw, text: str, max_width: int, start: int) -
     return font(size)
 
 
-def wordmark(size: int, bg: tuple[int, int, int, int], fg: tuple[int, int, int, int], width_ratio: float, sub: str | None) -> Image.Image:
+def wordmark(
+    size: int,
+    bg: tuple[int, int, int, int],
+    fg: tuple[int, int, int, int],
+    width_ratio: float,
+    sub: str | None,
+) -> Image.Image:
     img = Image.new("RGBA", (size, size), bg)
     draw = ImageDraw.Draw(img)
     main = fit_font(draw, "OnBusiness", int(size * width_ratio), size // 4)

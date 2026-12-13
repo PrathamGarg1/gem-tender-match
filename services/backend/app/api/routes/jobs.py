@@ -4,14 +4,22 @@ import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, Request
+from fastapi import APIRouter, Depends, Header, Request, Response
 from fastapi.responses import StreamingResponse
 
 from app.api.deps import get_container
 from app.api.errors import ApiException
-from app.api.models import AnalysisJob, BestThreeResponse, ErrorEnvelope, SellerPreferences
+from app.api.models import (
+    AnalysisJob,
+    BestThreeResponse,
+    ErrorEnvelope,
+    NotificationRegistration,
+    NotificationRegistrationResult,
+    SellerPreferences,
+)
 from app.container import Container
 from app.jobs.service import JobService, job_event_payload
+from app.notifications.service import NotificationService
 
 router = APIRouter(prefix="/v1/analysis-jobs", tags=["analysis"])
 
@@ -105,3 +113,29 @@ async def rank(
     container: Container = Depends(get_container),
 ) -> BestThreeResponse:
     return await jobs_of(container).rank(job_id, x_job_token, preferences)
+
+
+def notifications_of(container: Container) -> NotificationService:
+    if container.notifications is None:
+        raise ApiException(503, "push_unavailable", "Notifications are not available right now.")
+    return container.notifications
+
+
+@router.put("/{job_id}/notification", response_model=NotificationRegistrationResult, responses=ERRORS)
+def register_notification(
+    job_id: str,
+    registration: NotificationRegistration,
+    x_job_token: str | None = Header(default=None, alias="X-Job-Token"),
+    container: Container = Depends(get_container),
+) -> NotificationRegistrationResult:
+    return notifications_of(container).register(job_id, x_job_token, registration)
+
+
+@router.delete("/{job_id}/notification", status_code=204, responses=ERRORS)
+def delete_notification(
+    job_id: str,
+    x_job_token: str | None = Header(default=None, alias="X-Job-Token"),
+    container: Container = Depends(get_container),
+) -> Response:
+    notifications_of(container).unregister(job_id, x_job_token)
+    return Response(status_code=204)
