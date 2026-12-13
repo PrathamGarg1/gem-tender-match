@@ -8,7 +8,7 @@ Status: release configuration is complete and validated (`expo config` for all p
 | --- | --- | --- |
 | Expo account and `eas init` | EAS builds and submit | `EAS_PROJECT_ID`, `EAS_OWNER` |
 | Google Play developer account | Android listing | Play Console |
-| Android upload keystore (or let EAS generate one) | Signed `.aab` | EAS credentials, never the repo |
+| Android upload keystore (or let EAS generate one) | Signed `.aab` | EAS credentials, or local builds with `scripts/local/android_release_build.sh` (see `docs/mobile.md`); never the repo |
 | Firebase project with the Android app (`in.onbusiness.gemtendermatch`) | FCM tokens | `google-services.json` as EAS file secret `GOOGLE_SERVICES_JSON`; service-account JSON in Secrets Manager for SNS (see `docs/push-setup.md`) |
 | Apple Developer account, team ID | iOS builds, APNs | EAS credentials |
 | APNs auth key (.p8), key ID | SNS APNs platform apps | Secrets Manager only |
@@ -34,6 +34,8 @@ APP_VERSION=1.0.0 IOS_BUILD_NUMBER=1 eas build --profile production --platform i
 eas submit --profile production --platform android    # Play internal track, draft
 eas submit --profile production --platform ios        # App Store Connect / TestFlight
 ```
+
+With Play App Signing, Google re-signs the app with its own key. Add both the upload certificate SHA-256 and the Play app-signing certificate SHA-256 (Play Console, App integrity) to `ANDROID_CERT_SHA256`, comma-separated, so verified links work for sideloaded and Play-installed copies.
 
 ## Google Play Data safety answers
 

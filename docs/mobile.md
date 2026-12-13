@@ -85,4 +85,18 @@ eas build --profile production --platform ios       # signed .ipa archive
 eas submit --profile production --platform android|ios
 ```
 
+### Local signed release (no EAS)
+
+`scripts/local/android_release_build.sh` builds a signed release `.apk` (sideloading) and `.aab` (Play upload) without an Expo account. Pass the upload keystore through environment variables. The keystore must live outside the repository; the script refuses a path inside it:
+
+```bash
+export ANDROID_UPLOAD_KEYSTORE=/secure/onbusiness-upload.jks ANDROID_UPLOAD_KEY_ALIAS=onbusiness-upload
+export ANDROID_UPLOAD_KEYSTORE_PASSWORD=... ANDROID_UPLOAD_KEY_PASSWORD=...
+APP_VERSION=1.0.0 ANDROID_VERSION_CODE=1 bash scripts/local/android_release_build.sh
+```
+
+It defaults to `APP_ENV=production` and `API_PUBLIC_URL=https://api.mobile.onbusiness.in`. It checks that both files are signed with the upload key and writes them to `apps/mobile/android/app/build/outputs/{apk,bundle}/release/`. The `./plugins/withReleaseSigning` config plugin reads the keystore from Gradle properties. When they are absent it leaves the template's signing as is, so EAS-managed signing is unaffected.
+
+Without `GOOGLE_SERVICES_JSON` the app still builds and runs, but Android push is off. The app does not ask for notification permission, and Settings says notifications are not available in this version. Results still appear while the analysis screen is open, or when it is reopened from the home screen. Rebuild with `GOOGLE_SERVICES_JSON` set to turn push on.
+
 Release signing uses the owner's credentials: an Android upload keystore (EAS-managed or supplied) and an Apple distribution certificate and provisioning profile with the Push Notifications capability. These are not in the repository. See `docs/store-submission.md`.

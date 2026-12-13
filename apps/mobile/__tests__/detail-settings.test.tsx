@@ -2,6 +2,7 @@ import { Alert } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 import { fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
 import type { TenderDetail } from '@onbusiness/api-client';
+import { config } from '../src/config';
 import { jobIdFromNotification } from '../src/notifications';
 import {
   JOB_ID,
@@ -226,6 +227,21 @@ describe('settings and privacy', () => {
     expect(await screen.findByTestId('notification-state')).toHaveTextContent(/^Off\./);
     expect(screen.getByLabelText('Open phone settings')).toBeTruthy();
     expect(screen.getByTestId('app-version')).toHaveTextContent(/Not affiliated with GeM/);
+  });
+
+  it('says notifications are unavailable when the build has no push configuration', async () => {
+    installApi();
+    notificationState().permission = 'denied';
+    config.pushAvailable = false;
+    try {
+      await renderRouter('./app', { initialUrl: '/settings' });
+      expect(await screen.findByTestId('notification-state')).toHaveTextContent(
+        /^Not available in this version/,
+      );
+      expect(screen.queryByLabelText('Open phone settings')).toBeNull();
+    } finally {
+      config.pushAvailable = true;
+    }
   });
 
   it('stops notifications by removing the server registration', async () => {

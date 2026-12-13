@@ -71,7 +71,7 @@ The API reads the three ARNs from these settings, which the instance start-up sc
 - `SNS_IOS_PRODUCTION_PLATFORM_APPLICATION_ARN`
 - `PUSH_PROVIDER=sns` (set `disabled` to turn push off; registration then returns 503 `push_unavailable` and the app keeps polling)
 
-Restart the API service after changing them. A platform whose ARN is missing answers registrations for that platform with 503 `push_unavailable`.
+Restart the API service after changing them. A platform whose ARN is missing answers registrations for that platform with 503 `push_unavailable`. An Android build made without `GOOGLE_SERVICES_JSON` does not register at all: it skips the permission prompt and Settings says notifications are not available in this version.
 
 ## How delivery works
 

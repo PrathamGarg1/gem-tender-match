@@ -11,6 +11,7 @@ const IOS_BUNDLE_ID = process.env.IOS_BUNDLE_IDENTIFIER ?? 'in.onbusiness.gemten
 const SCHEME = process.env.MOBILE_DEEP_LINK_SCHEME ?? 'onbusinessgem';
 const API_DOMAIN = process.env.API_DOMAIN_NAME ?? '';
 const EAS_PROJECT_ID = process.env.EAS_PROJECT_ID ?? '';
+const GOOGLE_SERVICES_JSON = process.env.GOOGLE_SERVICES_JSON || undefined;
 
 function apiUrl(): string {
   if (process.env.API_PUBLIC_URL) return process.env.API_PUBLIC_URL;
@@ -79,7 +80,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   android: {
     package: ANDROID_PACKAGE,
-    googleServicesFile: process.env.GOOGLE_SERVICES_JSON || undefined,
+    googleServicesFile: GOOGLE_SERVICES_JSON,
     versionCode: ANDROID_VERSION_CODE,
     adaptiveIcon: {
       foregroundImage: './assets/adaptive-icon.png',
@@ -107,6 +108,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       : undefined,
   },
   plugins: [
+    './plugins/withReleaseSigning',
     'expo-router',
     'expo-secure-store',
     [
@@ -135,6 +137,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     apiUrl: apiUrl(),
     deepLinkScheme: SCHEME,
     apnsEnvironment: APP_ENV === 'development' ? 'development' : 'production',
+    // Android push needs Firebase; without google-services.json the device cannot get a token.
+    androidPushConfigured: Boolean(GOOGLE_SERVICES_JSON),
     privacyPolicyUrl: process.env.PRIVACY_POLICY_URL ?? `${apiUrl()}/privacy`,
     eas: EAS_PROJECT_ID ? { projectId: EAS_PROJECT_ID } : undefined,
   },

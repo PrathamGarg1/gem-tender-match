@@ -76,7 +76,7 @@ export async function registerForJobNotifications(
   { prompt }: { prompt: boolean },
 ): Promise<RegistrationOutcome> {
   const platform = pushPlatform();
-  if (!Device.isDevice || !platform) return 'unsupported';
+  if (!Device.isDevice || !platform || !config.pushAvailable) return 'unsupported';
   try {
     if (platform === 'android') {
       await Notifications.setNotificationChannelAsync(ANDROID_CHANNEL_ID, {

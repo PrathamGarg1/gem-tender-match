@@ -1,4 +1,6 @@
 import { AppState, type AppStateStatus } from 'react-native';
+import * as Notifications from 'expo-notifications';
+import { config } from '../src/config';
 import { clearCachedRecommendations } from '../src/analysis';
 import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
 import {
@@ -91,6 +93,25 @@ describe('seller preferences', () => {
     const push = secureStore().get('push.v1') ?? '';
     expect(JSON.parse(push).jobIds).toEqual([JOB_ID]);
     expect(push).not.toContain('native-device-token');
+  });
+
+  it('skips the permission prompt when the build has no push configuration', async () => {
+    const api = installApi();
+    api.search.mockResolvedValue(searchResponse(50, true));
+    api.job.mockResolvedValue(jobState('processing', 10, 2));
+    const prompts = jest.mocked(Notifications.requestPermissionsAsync).mock.calls.length;
+    config.pushAvailable = false;
+    try {
+      const router = await renderRouter('./app', { initialUrl: '/preferences?q=RO%20plant' });
+      await fireEvent.press(await screen.findByTestId('prefs-submit'));
+      await waitFor(() => expect(router.getPathname()).toBe(`/analysis/${JOB_ID}`));
+      expect(await screen.findByTestId('progress-title')).toBeTruthy();
+      expect(jest.mocked(Notifications.requestPermissionsAsync).mock.calls).toHaveLength(prompts);
+      expect(api.registerNotification).not.toHaveBeenCalled();
+      expect(secureStore().has('push.v1')).toBe(false);
+    } finally {
+      config.pushAvailable = true;
+    }
   });
 
   it('keeps working without notifications when permission is denied', async () => {

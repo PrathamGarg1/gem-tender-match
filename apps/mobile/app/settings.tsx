@@ -19,6 +19,9 @@ const PERMISSION_TEXT: Record<Permission, string> = {
   undetermined: 'Not set. We will ask when you start an analysis.',
 };
 
+const PUSH_UNAVAILABLE_TEXT =
+  'Not available in this version of the app. Keep the analysis screen open, or reopen it later from the home screen, to see results.';
+
 export default function Settings() {
   const router = useRouter();
   const api = useApi();
@@ -74,8 +77,10 @@ export default function Settings() {
     >
       <Card>
         <SectionTitle>Notifications</SectionTitle>
-        <AppText testID="notification-state">{PERMISSION_TEXT[permission]}</AppText>
-        {permission === 'denied' ? (
+        <AppText testID="notification-state">
+          {config.pushAvailable ? PERMISSION_TEXT[permission] : PUSH_UNAVAILABLE_TEXT}
+        </AppText>
+        {config.pushAvailable && permission === 'denied' ? (
           <AppButton
             kind="secondary"
             label="Open phone settings"
