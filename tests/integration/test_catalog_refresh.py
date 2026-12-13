@@ -232,13 +232,17 @@ def test_cancel_then_resume_from_checkpoint(app_factory: Any, gem_state: FakeGem
     with TestClient(app) as client:
         run_id = start(client)["run_id"]
         deadline = time.monotonic() + 10
-        while client.get(f"/v1/admin/catalog-runs/{run_id}", headers=AUTH).json()["phase"] != "walk_retrying":
+        # Page 3 waits to retry while pages 1, 2 and 4 finish around it.
+        while True:
+            run = client.get(f"/v1/admin/catalog-runs/{run_id}", headers=AUTH).json()
+            if run["phase"] == "walk_retrying" and run["seen"] == 30:
+                break
             assert time.monotonic() < deadline
             time.sleep(0.01)
         assert client.post(f"/v1/admin/catalog-runs/{run_id}/cancel", headers=AUTH).status_code == 200
         run = wait(client, run_id)
         assert run["status"] == "cancelled"
-        assert run["page"] == 2
+        assert run["page"] == 3  # pages completed
         assert run["resumable"] is True
         requests_before = len(gem_state.request_log)
         resumed = client.post(f"/v1/admin/catalog-runs/{run_id}/resume", headers=AUTH)
@@ -246,8 +250,9 @@ def test_cancel_then_resume_from_checkpoint(app_factory: Any, gem_state: FakeGem
         final = wait(client, run_id)
         assert final["status"] == "succeeded"
         assert final["seen"] == 40
-        # Resume started at the checkpoint (page 3), not page 1: pages 3 and 4 only.
-        assert len(gem_state.request_log) - requests_before == 2
+        # Resume fetched only the missing page 3, not page 1 and not the finished page 4.
+        assert gem_state.request_log[requests_before:] == [("POST", "/all-bids-data")]
+        assert [a[0] for a in gem_state.list_arrivals][-1] == 3
         assert client.post(f"/v1/admin/catalog-runs/{run_id}/resume", headers=AUTH).status_code == 409
 
 

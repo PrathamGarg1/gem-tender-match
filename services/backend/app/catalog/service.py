@@ -17,17 +17,19 @@ import logging
 import math
 import sqlite3
 import uuid
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from app.api.models import CatalogRun, CatalogRunMode, CatalogStatus
+from app.catalog.walk import THROTTLE_CODES, AdaptiveGate, WalkProgress
 from app.db.database import get_setting, iso, parse_iso, set_setting, utcnow
 from app.db.tenders import open_count
 from app.gem.client import GemListClient
 from app.gem.http import FetchError
-from app.gem.listing import SchemaDriftError, TenderRow, normalize_row
+from app.gem.listing import ListPage, SchemaDriftError, TenderRow, normalize_row
 from app.search.text import index_input
 from app.search.vectors import VectorSnapshot, build_snapshot, snapshot_to_npz
 
@@ -39,7 +41,6 @@ log = logging.getLogger(__name__)
 LOCK_KEY = "catalog-run-lock"
 ACTIVE = ("running", "cancelling")
 RESUMABLE = ("interrupted", "cancelled", "failed")
-EMBED_CHUNK = 512
 LOCK_TTL_S = 300
 
 
@@ -52,6 +53,13 @@ class CatalogConflictError(Exception):
 
 class RunCancelledError(Exception):
     pass
+
+
+@dataclass
+class _WalkState:
+    seen: int = 0
+    num_found: int | None = None
+    empty_page: int | None = None
 
 
 class CatalogService:
@@ -214,7 +222,7 @@ class CatalogService:
             conn.execute(
                 "INSERT INTO catalog_runs (run_id, mode, status, phase, checkpoint_json, started_at, updated_at) "
                 "VALUES (?, ?, 'running', 'walk', ?, ?, ?)",
-                (run_id, mode.value, json.dumps({"next_page": 1}), iso(now), iso(now)),
+                (run_id, mode.value, json.dumps(WalkProgress().to_checkpoint()), iso(now), iso(now)),
             )
             conn.execute(
                 "INSERT INTO idempotency_keys (key_digest, endpoint_scope, request_hmac_digest, status, "
@@ -299,7 +307,7 @@ class CatalogService:
             row = self._load(run_id)
             checkpoint = json.loads(row["checkpoint_json"] or "{}")
             if row["phase"] in ("walk", "walk_retrying"):
-                await self._walk(run_id, int(checkpoint.get("next_page", 1)))
+                await self._walk(run_id, checkpoint)
             self._check_cancel(run_id)
             snapshot = await self._embed_and_build(run_id)
             self._check_cancel(run_id)
@@ -317,14 +325,21 @@ class CatalogService:
             self._finish(run_id, "failed", "internal_error")
             log.exception("catalog run failed", extra={"run_id": run_id, "error_type": type(exc).__name__})
 
-    async def _fetch_page_with_retries(self, client: GemListClient, run_id: str, page: int) -> Any:
+    async def _fetch_page_with_retries(
+        self, client: GemListClient, run_id: str, page: int, gate: AdaptiveGate
+    ) -> ListPage:
         delays = self.c.settings.retry_delays
         attempt = 0
         while True:
+            self._check_cancel(run_id)
             try:
-                return await client.page(page)
+                async with gate.slot():
+                    return await client.page(page)
             except FetchError as exc:
-                if not exc.retryable or attempt >= len(delays):
+                pushed_back = exc.code in THROTTLE_CODES
+                if pushed_back:
+                    gate.throttle(exc.code)
+                if not (exc.retryable or pushed_back) or attempt >= len(delays):
                     raise
                 with self.c.db.write() as conn:
                     conn.execute(
@@ -335,7 +350,8 @@ class CatalogService:
                     self._heartbeat(conn, run_id)
                 delay = delays[attempt]
                 attempt += 1
-                # Sleep in short steps so a cancel request is honoured promptly.
+                # Sleep in short steps so a cancel request is honoured promptly. The gate slot is
+                # released while waiting, so after a throttle retries go out one at a time.
                 waited = 0.0
                 while waited < delay:
                     step = min(0.5, delay - waited)
@@ -343,57 +359,125 @@ class CatalogService:
                     waited += step
                     self._check_cancel(run_id)
 
-    async def _walk(self, run_id: str, start_page: int) -> None:
-        assert self.c.gem is not None
-        client = GemListClient(self.c.gem)
+    async def _walk_page(
+        self,
+        client: GemListClient,
+        run_id: str,
+        page: int,
+        gate: AdaptiveGate,
+        progress: WalkProgress,
+        state: _WalkState,
+    ) -> None:
+        listing = await self._fetch_page_with_retries(client, run_id, page, gate)
+        if page == 1 and listing.docs:
+            progress.page_size = max(progress.page_size, len(listing.docs))
         z_is_ist = self.c.settings.gem_end_date_z_is_ist
-        page = start_page
-        page_size = 10
-        while True:
-            self._check_cancel(run_id)
-            listing = await self._fetch_page_with_retries(client, run_id, page)
-            if listing.docs:
-                page_size = max(page_size, len(listing.docs)) if page == 1 else page_size
-            schema_errors = 0
-            rows: list[TenderRow] = []
-            for doc in listing.docs:
-                normalized = normalize_row(doc, z_is_ist_wallclock=z_is_ist)
-                if normalized is None:
-                    schema_errors += 1
-                else:
-                    rows.append(normalized)
-            with self.c.db.write() as conn:
-                conn.executemany(
-                    "INSERT INTO catalog_run_rows (run_id, bid_number, row_json, listing_revision, page) "
-                    "VALUES (?, ?, ?, ?, ?) ON CONFLICT(run_id, bid_number) DO UPDATE SET "
-                    "row_json = excluded.row_json, listing_revision = excluded.listing_revision",
-                    [(run_id, r.bid_number, r.to_json(), r.listing_revision, page) for r in rows],
-                )
-                seen = conn.execute(
-                    "SELECT COUNT(*) FROM catalog_run_rows WHERE run_id = ?", (run_id,)
-                ).fetchone()[0]
-                total_pages = max(1, math.ceil(listing.num_found / page_size)) if listing.num_found else page
-                conn.execute(
-                    "UPDATE catalog_runs SET phase = 'walk', page = ?, num_found = ?, total_pages = ?, seen = ?, "
-                    "schema_error_count = schema_error_count + ?, checkpoint_json = ?, updated_at = ? WHERE run_id = ?",
-                    (
-                        page,
-                        listing.num_found,
-                        total_pages,
-                        seen,
-                        schema_errors,
-                        json.dumps({"next_page": page + 1}),
-                        iso(utcnow()),
-                        run_id,
-                    ),
-                )
-                self._heartbeat(conn, run_id)
-            # numFound can move during a long walk: re-read it every page and stop on an empty page.
-            if not listing.docs or seen >= listing.num_found:
-                break
-            if page > math.ceil(listing.num_found / page_size) + 50:
-                break
-            page += 1
+        schema_errors = 0
+        rows: list[TenderRow] = []
+        for doc in listing.docs:
+            normalized = normalize_row(doc, z_is_ist_wallclock=z_is_ist)
+            if normalized is None:
+                schema_errors += 1
+            else:
+                rows.append(normalized)
+        progress.complete(page)
+        # Rows and the checkpoint that records their page commit together.
+        with self.c.db.write() as conn:
+            conn.executemany(
+                "INSERT INTO catalog_run_rows (run_id, bid_number, row_json, listing_revision, page) "
+                "VALUES (?, ?, ?, ?, ?) ON CONFLICT(run_id, bid_number) DO UPDATE SET "
+                "row_json = excluded.row_json, listing_revision = excluded.listing_revision",
+                [(run_id, r.bid_number, r.to_json(), r.listing_revision, page) for r in rows],
+            )
+            seen = conn.execute(
+                "SELECT COUNT(*) FROM catalog_run_rows WHERE run_id = ?", (run_id,)
+            ).fetchone()[0]
+            total_pages = (
+                max(1, math.ceil(listing.num_found / progress.page_size))
+                if listing.num_found
+                else progress.completed
+            )
+            conn.execute(
+                "UPDATE catalog_runs SET phase = 'walk', page = ?, num_found = ?, total_pages = ?, seen = ?, "
+                "schema_error_count = schema_error_count + ?, checkpoint_json = ?, updated_at = ? WHERE run_id = ?",
+                (
+                    progress.completed,
+                    listing.num_found,
+                    total_pages,
+                    seen,
+                    schema_errors,
+                    json.dumps(progress.to_checkpoint()),
+                    iso(utcnow()),
+                    run_id,
+                ),
+            )
+            self._heartbeat(conn, run_id)
+        state.seen = seen
+        state.num_found = listing.num_found
+        if not listing.docs:
+            state.empty_page = min(page, state.empty_page or page)
+
+    async def _walk(self, run_id: str, checkpoint: dict[str, Any]) -> None:
+        """Fetch list pages concurrently, in page order, up to GEM_LIST_CONCURRENCY at a time.
+
+        Page 1 goes alone first (it sets the page size and numFound). Pages past the expected
+        last page go one at a time, as numFound can move during a walk; the walk stops after an
+        empty page, once seen reaches numFound, or 50 pages past the expected end.
+        """
+        assert self.c.gem is not None
+        settings = self.c.settings
+        client = GemListClient(self.c.gem)
+        progress = WalkProgress.from_checkpoint(checkpoint)
+        gate = AdaptiveGate(settings.gem_list_concurrency, 1.0 / settings.gem_bidplus_rps)
+        row = self._load(run_id)
+        state = _WalkState(seen=int(row["seen"] or 0), num_found=row["num_found"])
+        tasks: set[asyncio.Task[None]] = set()
+
+        def reap(finished: set[asyncio.Task[None]]) -> None:
+            for task in finished:
+                tasks.discard(task)
+                task.result()
+
+        async def drain(below: int) -> None:
+            while len(tasks) >= below:
+                finished, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                reap(finished)
+
+        page = progress.watermark + 1
+        try:
+            while True:
+                self._check_cancel(run_id)
+                while progress.is_done(page):
+                    page += 1
+                expected = math.ceil(state.num_found / progress.page_size) if state.num_found else 0
+                if state.empty_page is not None and page > state.empty_page:
+                    break
+                if state.num_found is not None and state.seen >= state.num_found:
+                    break
+                if state.num_found is not None and page > expected + 51:
+                    break
+                if page > expected:
+                    # Sequential: wait for everything in flight, then re-check the stop rules.
+                    if tasks:
+                        await drain(1)
+                        continue
+                    await self._walk_page(client, run_id, page, gate, progress, state)
+                    page += 1
+                    continue
+                await drain(gate.limit)
+                tasks.add(asyncio.create_task(self._walk_page(client, run_id, page, gate, progress, state)))
+                page += 1
+            await drain(1)
+        finally:
+            for task in tasks:
+                task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+        if gate.throttled:
+            log.warning(
+                "catalog walk finished at reduced concurrency",
+                extra={"run_id": run_id, "error_code": gate.throttle_reason},
+            )
         with self.c.db.write() as conn:
             seen = conn.execute(
                 "SELECT COUNT(*) FROM catalog_run_rows WHERE run_id = ?", (run_id,)
@@ -429,9 +513,12 @@ class CatalogService:
         row = self._load(run_id)
         self._update(run_id, phase="embed")
         todo = self._rows_to_embed(run_id, row["mode"], embedder.model_id)
-        for start in range(0, len(todo), EMBED_CHUNK):
+        # Enough rows per checkpoint to give every embedding worker two full batches.
+        settings = self.c.settings
+        per_checkpoint = settings.embedding_workers * settings.embedding_batch_size * 2
+        for start in range(0, len(todo), per_checkpoint):
             self._check_cancel(run_id)
-            chunk = todo[start : start + EMBED_CHUNK]
+            chunk = todo[start : start + per_checkpoint]
             matrix = await asyncio.to_thread(embedder.embed_documents, [t for _, t in chunk])
             with self.c.db.write() as conn:
                 conn.executemany(

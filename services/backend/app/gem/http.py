@@ -23,6 +23,8 @@ from app.gem.limiter import CircuitOpenError, HostLimiter, LimiterRegistry, Prio
 log = logging.getLogger(__name__)
 
 RETRYABLE_STATUS = {429, 500, 502, 503, 504}
+# GeM asked us to slow down: retried only by job- and run-level back-off, never inline.
+NO_INLINE_RETRY = frozenset({"http_429"})
 BOT_MARKERS = (
     "captcha",
     "access denied",
@@ -148,6 +150,9 @@ class GemHttp:
                 "other": settings.gem_other_max_in_flight,
             },
             cooldown_s=settings.gem_circuit_cooldown_s,
+            list_rps=settings.gem_list_rps,
+            list_in_flight=settings.gem_list_concurrency,
+            list_host=urlsplit(settings.gem_bidplus_base_url).hostname or "bidplus.gem.gov.in",
         )
         self._transport = transport
         self._client: httpx.AsyncClient | None = None
@@ -185,12 +190,14 @@ class GemHttp:
         allow_html: bool = False,
         expect_json: bool = False,
         page_checks: bool = True,
+        lane: str | None = None,
     ) -> FetchResult:
         """Fetch with short inline retries for transient errors. Long retries are job-level.
 
         expect_json accepts a JSON body whatever its content type; other bodies still get the
         bot, login and HTML checks. page_checks=False skips those checks entirely (allow_html
-        must be set) for pages whose content the caller validates itself.
+        must be set) for pages whose content the caller validates itself. lane selects a
+        separate limiter on the same host (LIST_LANE for the catalog list endpoint).
         """
         if not page_checks and not allow_html:
             raise ValueError("page_checks=False requires allow_html=True")
@@ -207,11 +214,13 @@ class GemHttp:
                     allow_html=allow_html,
                     expect_json=expect_json,
                     page_checks=page_checks,
+                    lane=lane,
                 )
             except FetchError as exc:
                 if (
                     not exc.retryable
                     or isinstance(exc, BotPageError)
+                    or exc.code in NO_INLINE_RETRY
                     or attempt >= len(self.inline_retry_delays)
                 ):
                     raise
@@ -231,6 +240,7 @@ class GemHttp:
         allow_html: bool,
         expect_json: bool = False,
         page_checks: bool = True,
+        lane: str | None = None,
     ) -> FetchResult:
         try:
             current = self.policy.validate(url)
@@ -239,7 +249,7 @@ class GemHttp:
         redirects: list[str] = []
         for _ in range(self.settings.gem_max_redirects + 1):
             host = urlsplit(current).hostname or ""
-            limiter = self.limiters.for_host(host)
+            limiter = self.limiters.for_host(host, lane)
             try:
                 async with limiter.slot(priority):
                     result = await self._single(current, method, headers, data, max_bytes)

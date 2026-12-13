@@ -129,6 +129,7 @@ class HostLimiter:
 
 
 FAMILIES = ("bidplus.gem.gov.in", "fulfilment.gem.gov.in", "mkp.gem.gov.in", "other")
+LIST_LANE = "list"
 
 
 def host_family(host: str) -> str:
@@ -147,6 +148,9 @@ class LimiterRegistry:
         host_rps: float,
         in_flight: dict[str, int],
         cooldown_s: float,
+        list_rps: float | None = None,
+        list_in_flight: int | None = None,
+        list_host: str = "bidplus.gem.gov.in",
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._limiters: dict[str, HostLimiter] = {}
@@ -159,9 +163,27 @@ class LimiterRegistry:
                 breaker=CircuitBreaker(cooldown_s=cooldown_s, clock=clock),
                 clock=clock,
             )
+        self._list_family = host_family(list_host)
+        host_limiter = self._limiters[self._list_family]
+        # The list endpoint gets its own rate and concurrency but its host's circuit breaker:
+        # a bot page on either stops both.
+        self._list = HostLimiter(
+            family=self._list_family,
+            rate_per_s=list_rps if list_rps is not None else host_limiter.rate_per_s,
+            max_in_flight=list_in_flight if list_in_flight is not None else host_limiter.max_in_flight,
+            breaker=host_limiter.breaker,
+            clock=clock,
+        )
 
-    def for_host(self, host: str) -> HostLimiter:
-        return self._limiters[host_family(host)]
+    def for_host(self, host: str, lane: str | None = None) -> HostLimiter:
+        family = host_family(host)
+        if lane == LIST_LANE and family == self._list_family:
+            return self._list
+        return self._limiters[family]
+
+    @property
+    def list_lane(self) -> HostLimiter:
+        return self._list
 
     def family(self, family: str) -> HostLimiter:
         return self._limiters[family]

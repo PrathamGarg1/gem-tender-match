@@ -43,6 +43,7 @@ def fake_gem_overrides(**extra: Any) -> dict[str, Any]:
         "gem_allow_insecure_test_hosts": True,
         "gem_bidplus_rps": 1000.0,
         "gem_host_rps": 1000.0,
+        "gem_list_rps": 1000.0,
         "retry_delays_s": "0,0,0",
     }
     values.update(extra)

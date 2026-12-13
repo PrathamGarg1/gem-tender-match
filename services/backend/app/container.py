@@ -86,7 +86,10 @@ def build_embedder(settings: Settings) -> Embedder | None:
     from app.search.embedder import FastEmbedEmbedder
 
     return FastEmbedEmbedder(
-        settings.embedding_model_dir, settings.embedding_model_name, settings.embedding_workers
+        settings.embedding_model_dir,
+        settings.embedding_model_name,
+        settings.embedding_workers,
+        settings.embedding_batch_size,
     )
 
 

@@ -3,15 +3,18 @@
 Implements the exact contract the backend depends on:
 - GET /all-bids (session cookies and the inline csrf_bd_gem_nk token, like GeM's page)
 - POST /all-bids-data (strict header, cookie and token checks, pagination, moving numFound,
-  exact bid lookup). Like GeM, the JSON is labelled text/html by default.
+  exact bid lookup). Like GeM, the JSON is labelled text/html by default. Records concurrent
+  list requests and can add latency, answer 429 or hold a page open.
 - GET /showbidDocument/{b_id} (PDF bytes, reverse-auction empty/HTML documents)
 - arbitrary attachment paths, redirects, bot pages and transient failures
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import secrets
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -67,6 +70,14 @@ class FakeGemState:
     session_page_has_token: bool = True
     session_sets_cookie: bool = True
     accept_dummy_csrf: bool = False
+    list_delay_s: float = 0.0
+    throttle_list_pages: dict[int, int] = field(default_factory=dict)
+    # Pages that never answer until the set is emptied: a walk "crashes" with them in flight.
+    hold_list_pages: set[int] = field(default_factory=set)
+    list_in_flight: int = 0
+    max_list_in_flight: int = 0
+    # (page, monotonic arrival time, list requests in flight including this one, status)
+    list_arrivals: list[tuple[int, float, int, int]] = field(default_factory=list)
 
     def revoke_tokens(self) -> None:
         self.revoked_tokens.update(self.issued_tokens)
@@ -151,6 +162,24 @@ def create_fake_gem(state: FakeGemState) -> Starlette:
             return Response(b"<html>Invalid request</html>", status_code=403, media_type="text/html")
         payload = json.loads(str(form.get("payload")))
         page = int(payload["page"])
+        state.list_in_flight += 1
+        state.max_list_in_flight = max(state.max_list_in_flight, state.list_in_flight)
+        arrived, in_flight = time.monotonic(), state.list_in_flight
+        try:
+            response = await list_page(page, payload)
+        finally:
+            state.list_in_flight -= 1
+        state.list_arrivals.append((page, arrived, in_flight, response.status_code))
+        return response
+
+    async def list_page(page: int, payload: dict[str, Any]) -> Response:
+        while page in state.hold_list_pages:
+            await asyncio.sleep(0.01)
+        if state.list_delay_s:
+            await asyncio.sleep(state.list_delay_s)
+        if state.throttle_list_pages.get(page, 0) > 0:
+            state.throttle_list_pages[page] -= 1
+            return Response(b"Too Many Requests", status_code=429, headers={"Retry-After": "1"})
         if state.fail_list_pages.get(page, 0) > 0:
             state.fail_list_pages[page] -= 1
             return Response(b"upstream error", status_code=503)

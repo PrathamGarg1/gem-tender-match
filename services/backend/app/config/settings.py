@@ -33,7 +33,7 @@ class Settings(BaseSettings):
     bedrock_model_id: str = DEFAULT_BEDROCK_MODEL_ID
     bedrock_extraction_max_tokens: int = 2048
     bedrock_rank_max_tokens: int = 1536
-    bedrock_concurrency: int = Field(default=4, ge=1, le=16)
+    bedrock_concurrency: int = Field(default=8, ge=1, le=16)
     bedrock_daily_input_token_limit: int = 20_000_000
     bedrock_daily_output_token_limit: int = 2_000_000
     bedrock_connect_timeout_s: float = 10.0
@@ -79,6 +79,11 @@ class Settings(BaseSettings):
     gem_fulfilment_max_in_flight: int = 4
     gem_mkp_max_in_flight: int = 4
     gem_other_max_in_flight: int = 2
+    # The catalog list walk has its own lane on bidplus (shared circuit breaker), so document
+    # downloads keep gem_bidplus_rps. The walk drops to one request at a time at
+    # gem_bidplus_rps after any 429, 403, HTML or bot page.
+    gem_list_concurrency: int = Field(default=20, ge=1, le=50)
+    gem_list_rps: float = Field(default=20.0, gt=0)
     gem_max_file_bytes: int = 50_000_000
     gem_max_tender_bytes: int = 250_000_000
     gem_max_pdf_pages: int = 1000
@@ -95,13 +100,14 @@ class Settings(BaseSettings):
     gem_allow_insecure_test_hosts: bool = False
 
     ocr_languages: str = "eng+hin"
-    ocr_workers: int = Field(default=2, ge=1, le=2)
+    ocr_workers: int = Field(default=4, ge=1, le=8)
     ocr_min_text_chars: int = 40
     ocr_dpi: int = 300
 
     embedding_model_name: str = "BAAI/bge-small-en-v1.5"
     embedding_model_dir: Path | None = None
-    embedding_workers: int = Field(default=2, ge=1, le=2)
+    embedding_workers: int = Field(default=4, ge=1, le=8)
+    embedding_batch_size: int = Field(default=256, ge=16, le=1024)
 
     job_token_hmac_secret_arn: str | None = None
     job_token_previous_hmac_secret_arn: str | None = None
@@ -141,6 +147,9 @@ class Settings(BaseSettings):
     metrics_emf_endpoint: str | None = None
     metrics_log_group: str | None = None
     litestream_config: Path | None = None
+    # SSM path holding optional tuning parameters (see app/config/tuning.py). Unset on AWS means
+    # the default path for APP_ENV; set to "off" to disable.
+    tuning_parameter_path: str | None = None
 
     @field_validator("retry_delays_s")
     @classmethod
@@ -197,4 +206,6 @@ class Settings(BaseSettings):
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    return Settings()
+    from app.config.tuning import apply_tuning
+
+    return apply_tuning(Settings())
