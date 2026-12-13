@@ -10,11 +10,7 @@ import { ApplicationStack } from '../lib/application-stack.js';
 import { loadConfig, type DeploymentConfig } from '../lib/config.js';
 import { StatefulStack } from '../lib/stateful-stack.js';
 
-const CONTEXT: Record<string, string> = {
-  domainName: 'api.example.in',
-  hostedZoneId: 'Z0123456789ABCDEFGHIJ',
-  hostedZoneName: 'example.in',
-};
+const CONTEXT: Record<string, string> = {};
 
 function config(overrides: Record<string, string> = {}): DeploymentConfig {
   const values = { ...CONTEXT, ...overrides };
@@ -122,8 +118,8 @@ describe('production', () => {
       AllowedOAuthFlows: ['code'],
       AllowedOAuthFlowsUserPoolClient: true,
       AllowedOAuthScopes: ['openid', 'email'],
-      CallbackURLs: ['https://api.example.in/admin/callback'],
-      LogoutURLs: ['https://api.example.in/admin/'],
+      CallbackURLs: ['https://api.gem.onbusiness.in/admin/callback'],
+      LogoutURLs: ['https://api.gem.onbusiness.in/admin/'],
       EnableTokenRevocation: true,
       PreventUserExistenceErrors: 'ENABLED',
     });
@@ -217,11 +213,11 @@ describe('production', () => {
       ]),
     });
     t.application.hasResourceProperties('AWS::CertificateManager::Certificate', {
-      DomainName: 'api.example.in',
+      DomainName: 'api.gem.onbusiness.in',
       ValidationMethod: 'DNS',
     });
     t.application.hasResourceProperties('AWS::Route53::RecordSet', {
-      Name: 'api.example.in.',
+      Name: 'api.gem.onbusiness.in.',
       Type: 'A',
     });
     expect(
@@ -333,14 +329,24 @@ describe('development', () => {
 
 describe('configuration', () => {
   it('rejects unsafe or incomplete settings before synth', () => {
-    expect(() =>
-      loadConfig((k) => ({ hostedZoneId: 'Z1', hostedZoneName: 'example.in' })[k]),
-    ).toThrow(/domainName/);
+    expect(() => config({ hostedZoneId: 'not-a-zone' })).toThrow(/hostedZoneId/);
     expect(() => config({ availabilityZone: 'us-east-1a' })).toThrow(/not in ap-south-1/);
     expect(() => config({ instanceType: 't3.medium' })).toThrow(/Graviton/);
     expect(() => config({ domainName: 'api.other.in' })).toThrow(/inside hostedZoneName/);
     expect(() => config({ certificateArn: 'arn:aws:acm:us-east-1:1:certificate/x' })).toThrow(
       /ap-south-1/,
+    );
+  });
+
+  it('defaults to the gem.onbusiness.in zone: api for prod, api-dev for dev', () => {
+    expect(config()).toMatchObject({
+      domainName: 'api.gem.onbusiness.in',
+      hostedZoneName: 'gem.onbusiness.in',
+      hostedZoneId: 'Z10197113V4APZMK66CXS',
+    });
+    expect(config({ envName: 'dev' }).domainName).toBe('api-dev.gem.onbusiness.in');
+    expect(config({ domainName: 'api.example.in', hostedZoneName: 'example.in' }).domainName).toBe(
+      'api.example.in',
     );
   });
 

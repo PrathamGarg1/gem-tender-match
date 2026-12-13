@@ -23,12 +23,20 @@
     "preview": {
       "extends": "base",
       "distribution": "internal",
-      "env": { "APP_ENV": "preview" },
+      "env": {
+        "APP_ENV": "preview",
+        "API_PUBLIC_URL": "https://api.gem.onbusiness.in",
+        "API_DOMAIN_NAME": "api.gem.onbusiness.in"
+      },
       "android": { "buildType": "apk" }
     },
     "production": {
       "extends": "base",
-      "env": { "APP_ENV": "production" },
+      "env": {
+        "APP_ENV": "production",
+        "API_PUBLIC_URL": "https://api.gem.onbusiness.in",
+        "API_DOMAIN_NAME": "api.gem.onbusiness.in"
+      },
       "android": { "buildType": "app-bundle" },
       "ios": { "resourceClass": "default" }
     }

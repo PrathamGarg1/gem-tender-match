@@ -1,9 +1,11 @@
 #!/bin/bash
 # Shared settings for the owner-run deployment scripts. Source it; do not run it.
 #
-# Required: ENV_NAME=dev|prod. Deploy-time stack settings (DOMAIN_NAME, HOSTED_ZONE_ID,
-# HOSTED_ZONE_NAME and the optional CERTIFICATE_ARN, ALARM_EMAIL, CREATE_CLOUD_TRAIL,
-# DUAL_STACK) are read by infra/cdk/bin/app.ts from the environment.
+# Required: ENV_NAME=dev|prod. Deploy-time stack settings are read by infra/cdk/bin/app.ts
+# from the environment: DOMAIN_NAME (default api.gem.onbusiness.in, api-dev.gem.onbusiness.in for
+# dev), HOSTED_ZONE_NAME (default gem.onbusiness.in), HOSTED_ZONE_ID (default
+# Z10197113V4APZMK66CXS) and the optional CERTIFICATE_ARN, ALARM_EMAIL, CREATE_CLOUD_TRAIL,
+# DUAL_STACK.
 #
 # Credentials from `aws login` need botocore[crt] for the Python scripts; the AWS CLI v2
 # handles them natively.
@@ -42,15 +44,25 @@ require_account() {
 }
 
 require_stack_settings() {
-  local missing=()
-  for name in DOMAIN_NAME HOSTED_ZONE_ID HOSTED_ZONE_NAME; do
-    [ -n "${!name:-}" ] || missing+=("$name")
-  done
-  if [ "${#missing[@]}" -gt 0 ]; then
-    echo "Set ${missing[*]} (see docs/aws-deployment.md)." >&2
-    exit 2
+  HOSTED_ZONE_NAME="${HOSTED_ZONE_NAME:-gem.onbusiness.in}"
+  HOSTED_ZONE_ID="${HOSTED_ZONE_ID:-Z10197113V4APZMK66CXS}"
+  if [ -z "${DOMAIN_NAME:-}" ]; then
+    if [ "$ENV_NAME" = prod ]; then DOMAIN_NAME="api.$HOSTED_ZONE_NAME"; else DOMAIN_NAME="api-dev.$HOSTED_ZONE_NAME"; fi
   fi
   export DOMAIN_NAME HOSTED_ZONE_ID HOSTED_ZONE_NAME
+  log "domain $DOMAIN_NAME in hosted zone $HOSTED_ZONE_NAME ($HOSTED_ZONE_ID)"
+}
+
+# Read-only: stops unless the hosted zone ID is a public zone with the expected name.
+verify_hosted_zone() {
+  local name
+  # shellcheck disable=SC2016 # JMESPath literals, not shell expansions
+  name="$(aws route53 get-hosted-zone --id "$HOSTED_ZONE_ID" \
+    --query 'join(`,`, [HostedZone.Name, to_string(HostedZone.Config.PrivateZone)])' --output text)"
+  if [ "$name" != "${HOSTED_ZONE_NAME%.}.,false" ]; then
+    echo "Hosted zone $HOSTED_ZONE_ID is '$name', expected public zone $HOSTED_ZONE_NAME." >&2
+    exit 2
+  fi
 }
 
 # Typed confirmation; there is deliberately no flag to skip it.

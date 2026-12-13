@@ -2,8 +2,10 @@
  * Deployment configuration. Development and production share the same stacks; only these
  * values differ. Everything synth needs is explicit, so `cdk synth` never queries AWS.
  *
- * Owner-specific values (domain, hosted zone) come from CDK context (`-c key=value`) or
- * environment variables, never from cdk.context.json, and none of them are secrets.
+ * The domain defaults to the Route 53 zone gem.onbusiness.in, delegated from GoDaddy, which
+ * holds onbusiness.in: api.gem.onbusiness.in for prod, api-dev.gem.onbusiness.in for dev.
+ * Overrides come from CDK context (`-c key=value`) or environment variables, never from
+ * cdk.context.json. None are secrets.
  */
 
 export type EnvName = 'dev' | 'prod';
@@ -39,6 +41,8 @@ export interface DeploymentConfig {
 }
 
 export const DEFAULT_ACCOUNT = '439446323592';
+export const DEFAULT_HOSTED_ZONE_NAME = 'gem.onbusiness.in';
+export const DEFAULT_HOSTED_ZONE_ID = 'Z10197113V4APZMK66CXS';
 export const DEFAULT_MODEL_ID = 'openai.gpt-oss-120b-1:0';
 export const APP_NAME = 'onbusiness-gem';
 export const CONTAINER_PORT = 8000;
@@ -70,24 +74,7 @@ export function names(envName: EnvName) {
 
 type Lookup = (key: string) => string | undefined;
 
-function required(lookup: Lookup, key: string): string {
-  const value = lookup(key);
-  if (!value) {
-    throw new Error(
-      `Missing deployment setting "${key}". Pass -c ${key}=... or set ${envVar(key)}.`,
-    );
-  }
-  return value;
-}
-
-function envVar(key: string): string {
-  return key.replace(/([A-Z])/g, '_$1').toUpperCase();
-}
-
-const BASE: Record<
-  EnvName,
-  Omit<DeploymentConfig, 'domainName' | 'hostedZoneId' | 'hostedZoneName'>
-> = {
+const BASE: Record<EnvName, DeploymentConfig> = {
   dev: {
     envName: 'dev',
     account: DEFAULT_ACCOUNT,
@@ -95,6 +82,9 @@ const BASE: Record<
     availabilityZone: 'ap-south-1a',
     secondAvailabilityZone: 'ap-south-1b',
     vpcCidr: '10.41.0.0/16',
+    domainName: `api-dev.${DEFAULT_HOSTED_ZONE_NAME}`,
+    hostedZoneId: DEFAULT_HOSTED_ZONE_ID,
+    hostedZoneName: DEFAULT_HOSTED_ZONE_NAME,
     instanceType: 't4g.medium',
     dataVolumeGiB: 30,
     rootVolumeGiB: 20,
@@ -114,6 +104,9 @@ const BASE: Record<
     availabilityZone: 'ap-south-1a',
     secondAvailabilityZone: 'ap-south-1b',
     vpcCidr: '10.40.0.0/16',
+    domainName: `api.${DEFAULT_HOSTED_ZONE_NAME}`,
+    hostedZoneId: DEFAULT_HOSTED_ZONE_ID,
+    hostedZoneName: DEFAULT_HOSTED_ZONE_NAME,
     instanceType: 't4g.medium',
     dataVolumeGiB: 30,
     rootVolumeGiB: 20,
@@ -141,9 +134,9 @@ export function loadConfig(lookup: Lookup): DeploymentConfig {
     account: lookup('account') ?? base.account,
     availabilityZone: lookup('availabilityZone') ?? base.availabilityZone,
     secondAvailabilityZone: lookup('secondAvailabilityZone') ?? base.secondAvailabilityZone,
-    domainName: required(lookup, 'domainName'),
-    hostedZoneId: required(lookup, 'hostedZoneId'),
-    hostedZoneName: required(lookup, 'hostedZoneName'),
+    domainName: lookup('domainName') || base.domainName,
+    hostedZoneId: lookup('hostedZoneId') || base.hostedZoneId,
+    hostedZoneName: lookup('hostedZoneName') || base.hostedZoneName,
     certificateArn: lookup('certificateArn') || undefined,
     instanceType: lookup('instanceType') ?? base.instanceType,
     bedrockModelId: lookup('bedrockModelId') ?? base.bedrockModelId,
@@ -163,6 +156,9 @@ function validate(c: DeploymentConfig): void {
   }
   if (c.availabilityZone === c.secondAvailabilityZone) {
     throw new Error('the load balancer needs two different Availability Zones');
+  }
+  if (!/^Z[A-Z0-9]{1,32}$/.test(c.hostedZoneId)) {
+    throw new Error('hostedZoneId must be a Route 53 hosted zone ID such as Z10197113V4APZMK66CXS');
   }
   if (!c.domainName.endsWith(c.hostedZoneName.replace(/\.$/, ''))) {
     throw new Error('domainName must be inside hostedZoneName');

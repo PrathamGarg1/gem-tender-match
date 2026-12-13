@@ -51,13 +51,10 @@ ts-lint:
 ts-test: ts-build
 	pnpm -r run test
 
-# Offline synth; example values stand in until the owner supplies the real domain and zone.
-DOMAIN_NAME ?= api.example.in
-HOSTED_ZONE_ID ?= Z0123456789ABCDEFGHIJ
-HOSTED_ZONE_NAME ?= example.in
+# Offline synth. Domain and hosted zone default to gem.onbusiness.in in infra/cdk/lib/config.ts.
 ENV_NAME ?= prod
-CDK_CONTEXT = -c envName=$(ENV_NAME) -c domainName=$(DOMAIN_NAME) \
-	-c hostedZoneId=$(HOSTED_ZONE_ID) -c hostedZoneName=$(HOSTED_ZONE_NAME)
+CDK_CONTEXT = -c envName=$(ENV_NAME) $(if $(HOSTED_ZONE_ID),-c hostedZoneId=$(HOSTED_ZONE_ID)) \
+	$(if $(DOMAIN_NAME),-c domainName=$(DOMAIN_NAME)) $(if $(HOSTED_ZONE_NAME),-c hostedZoneName=$(HOSTED_ZONE_NAME))
 
 cdk-synth:
 	pnpm --filter @onbusiness/cdk exec cdk synth --quiet $(CDK_CONTEXT)

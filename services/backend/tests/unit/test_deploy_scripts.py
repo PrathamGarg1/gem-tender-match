@@ -22,7 +22,8 @@ def fake_bin(tmp_path: Path, account: str) -> tuple[Path, Path]:
     bin_dir.mkdir()
     calls = tmp_path / "calls.log"
     for name, body in {
-        "aws": f'if [ "$1 $2" = "sts get-caller-identity" ]; then echo {account}; fi',
+        "aws": f'if [ "$1 $2" = "sts get-caller-identity" ]; then echo {account}; fi\n'
+        'if [ "$1 $2" = "route53 get-hosted-zone" ]; then echo "$HOSTED_ZONE_NAME.,false"; fi',
         "pnpm": "",
     }.items():
         path = bin_dir / name
@@ -169,3 +170,52 @@ esac""",
     assert summary["tenders_requested"] == 2 and summary["tenders_read"] == 1
     assert summary["tenders_not_read"] == ["GEM/2026/R/8"]
     assert "tenders" not in summary
+
+
+@pytest.mark.parametrize(
+    ("zone", "code", "expected"),
+    [
+        (
+            "gem.onbusiness.in.,false",
+            1,
+            "domain api.gem.onbusiness.in in hosted zone gem.onbusiness.in (Z10197113V4APZMK66CXS)",
+        ),
+        ("onbusiness.in.,false", 2, "expected public zone gem.onbusiness.in"),
+        ("gem.onbusiness.in.,true", 2, "expected public zone gem.onbusiness.in"),
+    ],
+)
+def test_domain_defaults_and_read_only_zone_check(
+    tmp_path: Path, zone: str, code: int, expected: str
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    calls = tmp_path / "calls.log"
+    aws = bin_dir / "aws"
+    aws.write_text(
+        f"""#!/bin/bash
+echo "aws $*" >> "{calls}"
+case "$1 $2" in
+  "sts get-caller-identity") echo 439446323592 ;;
+  "route53 get-hosted-zone") echo '{zone}' ;;
+esac
+"""
+    )
+    aws.chmod(aws.stat().st_mode | stat.S_IEXEC)
+    pnpm = bin_dir / "pnpm"
+    pnpm.write_text(f'#!/bin/bash\necho "pnpm $*" >> "{calls}"\n')
+    pnpm.chmod(pnpm.stat().st_mode | stat.S_IEXEC)
+    proc = subprocess.run(
+        ["bash", str(DEPLOY / "deploy.sh")],
+        env={"PATH": f"{bin_dir}:{os.environ['PATH']}", "HOME": str(tmp_path), "ENV_NAME": "prod"},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    # Exit 1 is the refused confirmation after a successful check; nothing is deployed.
+    assert proc.returncode == code, proc.stderr
+    assert expected in proc.stderr
+    log = calls.read_text()
+    assert "route53 get-hosted-zone --id Z10197113V4APZMK66CXS" in log
+    assert "cdk deploy" not in log
+    assert ("cdk diff" in log) == (code == 1)

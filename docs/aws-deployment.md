@@ -23,8 +23,8 @@ the stateful stack. Development removes them.
 
 | Value                         | Used for                                                    | Passed as                                                                |
 | ----------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------ |
-| API domain, e.g. `api.example.in` | Certificate, ALB alias, Cognito callback, app links     | `DOMAIN_NAME`                                                            |
-| Route 53 hosted zone ID and name containing that domain | DNS validation and the alias record  | `HOSTED_ZONE_ID`, `HOSTED_ZONE_NAME`                                     |
+| API domain (default `api.gem.onbusiness.in`; `api-dev.gem.onbusiness.in` for dev). The admin dashboard is served on the same host at `/admin/` | Certificate, ALB alias, Cognito callback, app links | `DOMAIN_NAME` |
+| Route 53 public hosted zone `gem.onbusiness.in` (ID `Z10197113V4APZMK66CXS`), delegated from GoDaddy, which holds `onbusiness.in`, by four NS records for `gem` | DNS validation of the ACM certificate and the alias record | `HOSTED_ZONE_NAME`, `HOSTED_ZONE_ID` (both default to these values) |
 | Existing ap-south-1 ACM certificate (optional)          | Skip creating one                    | `CERTIFICATE_ARN`                                                        |
 | Alarm e-mail (optional)       | SNS subscription for alarms (confirm the e-mail)            | `ALARM_EMAIL`                                                            |
 | Cognito hosted-domain prefix (optional, must be globally unique) | Admin sign-in URL        | `COGNITO_DOMAIN_PREFIX` (default `onbusiness-gem`, `onbusiness-gem-dev`) |
@@ -49,8 +49,8 @@ and are never given to CDK or the instance role.
 Set the environment once per shell:
 
 ```bash
-export ENV_NAME=prod DOMAIN_NAME=api.example.in HOSTED_ZONE_ID=Z0123456789ABC HOSTED_ZONE_NAME=example.in
-export ALARM_EMAIL=ops@example.in   # optional
+export ENV_NAME=prod   # api.gem.onbusiness.in in the gem.onbusiness.in hosted zone
+export ALARM_EMAIL=prathamgarg108@gmail.com   # optional
 ```
 
 1. Check Bedrock (already passed on 12 Dec 2026; repeat if the account changed):
@@ -59,7 +59,11 @@ export ALARM_EMAIL=ops@example.in   # optional
    cd services/backend && uv run python ../../scripts/deploy/bedrock_smoke.py --extract-sample && cd -
    ```
 
-2. Synthesize offline and review the cdk-nag result (no AWS calls):
+2. Confirm the GoDaddy delegation: `dig +short NS gem.onbusiness.in` must list the same four
+   `awsdns` servers as `aws route53 get-hosted-zone --id Z10197113V4APZMK66CXS`. Without it the
+   DNS-validated certificate never issues and the application stack waits, then fails.
+
+   Synthesize offline and review the cdk-nag result (no AWS calls):
 
    ```bash
    scripts/deploy/synth.sh
@@ -93,7 +97,7 @@ export ALARM_EMAIL=ops@example.in   # optional
    temporary password; the first sign-in sets a password and enrols a TOTP authenticator.
 
    ```bash
-   scripts/deploy/create_admin_user.sh owner@example.in
+   scripts/deploy/create_admin_user.sh prathamgarg108@gmail.com
    ```
 
 7. In the dashboard, start the first catalog refresh. Until it finishes, `/v1/health/ready`

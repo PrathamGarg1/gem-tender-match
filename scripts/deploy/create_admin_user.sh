@@ -2,7 +2,7 @@
 # Creates a Cognito admin user (Cognito emails a temporary password) and adds it to the
 # admins group. The user sets a password and enrols TOTP MFA at first sign-in.
 #
-#   ENV_NAME=prod scripts/deploy/create_admin_user.sh owner@example.in
+#   ENV_NAME=prod scripts/deploy/create_admin_user.sh prathamgarg108@gmail.com
 # shellcheck source=common.sh
 source "$(dirname "$0")/common.sh"
 email="${1:-}"
