@@ -8,6 +8,7 @@ limit and rejects HTML/bot pages even when the status is 200.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import random
 from dataclasses import dataclass, field
@@ -17,7 +18,7 @@ import httpx
 
 from app.config.settings import Settings
 from app.documents.urls import UnsafeUrlError, UrlPolicy, system_resolver
-from app.gem.limiter import CircuitOpenError, LimiterRegistry, Priority
+from app.gem.limiter import CircuitOpenError, HostLimiter, LimiterRegistry, Priority
 
 log = logging.getLogger(__name__)
 
@@ -67,7 +68,32 @@ class FetchResult:
     redirects: list[str] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class ListSession:
+    """CSRF token for the GeM list endpoint; its cookies live in the GemHttp client's jar."""
+
+    token: str
+    fetched_at: float
+
+
+def looks_like_json(body: bytes) -> bool:
+    """True only for a body that parses as a JSON object or array. Never uses the content type:
+    GeM's list endpoint sends JSON labelled text/html."""
+    text = body.lstrip(b" \t\r\n")
+    if text.startswith(b"\xef\xbb\xbf"):
+        text = text[3:].lstrip(b" \t\r\n")
+    if text[:1] not in (b"{", b"["):
+        return False
+    try:
+        json.loads(text)
+    except (UnicodeDecodeError, ValueError):
+        return False
+    return True
+
+
 def looks_like_html(content_type: str, body: bytes) -> bool:
+    if looks_like_json(body):
+        return False
     head = body[:2048].lstrip().lower()
     return (
         "html" in content_type.lower()
@@ -78,7 +104,7 @@ def looks_like_html(content_type: str, body: bytes) -> bool:
 
 
 def is_bot_page(content_type: str, body: bytes) -> bool:
-    if body.lstrip()[:5] == b"%PDF-" or body[:2] == b"PK":
+    if body.lstrip()[:5] == b"%PDF-" or body[:2] == b"PK" or looks_like_json(body):
         return False
     if not looks_like_html(content_type, body) and b"captcha" not in body[:4096].lower():
         return False
@@ -126,6 +152,8 @@ class GemHttp:
         self._transport = transport
         self._client: httpx.AsyncClient | None = None
         self.inline_retry_delays = inline_retry_delays
+        self.list_session: ListSession | None = None
+        self.list_session_lock = asyncio.Lock()
 
     def client(self) -> httpx.AsyncClient:
         if self._client is None:
@@ -143,6 +171,7 @@ class GemHttp:
         if self._client is not None:
             await self._client.aclose()
             self._client = None
+        self.list_session = None
 
     async def fetch(
         self,
@@ -154,8 +183,17 @@ class GemHttp:
         priority: Priority = Priority.INTERACTIVE,
         max_bytes: int | None = None,
         allow_html: bool = False,
+        expect_json: bool = False,
+        page_checks: bool = True,
     ) -> FetchResult:
-        """Fetch with short inline retries for transient errors. Long retries are job-level."""
+        """Fetch with short inline retries for transient errors. Long retries are job-level.
+
+        expect_json accepts a JSON body whatever its content type; other bodies still get the
+        bot, login and HTML checks. page_checks=False skips those checks entirely (allow_html
+        must be set) for pages whose content the caller validates itself.
+        """
+        if not page_checks and not allow_html:
+            raise ValueError("page_checks=False requires allow_html=True")
         attempt = 0
         while True:
             try:
@@ -167,6 +205,8 @@ class GemHttp:
                     priority=priority,
                     max_bytes=max_bytes or self.settings.gem_max_file_bytes,
                     allow_html=allow_html,
+                    expect_json=expect_json,
+                    page_checks=page_checks,
                 )
             except FetchError as exc:
                 if (
@@ -189,6 +229,8 @@ class GemHttp:
         priority: Priority,
         max_bytes: int,
         allow_html: bool,
+        expect_json: bool = False,
+        page_checks: bool = True,
     ) -> FetchResult:
         try:
             current = self.policy.validate(url)
@@ -233,14 +275,8 @@ class GemHttp:
             if result.status >= 400:
                 limiter.breaker.record_success()
                 raise FetchError(f"http_{result.status}", retryable=False, status=result.status)
-            if is_bot_page(result.content_type, result.body):
-                limiter.breaker.trip_bot_page()
-                log.warning("bot page detected; circuit opened", extra={"host_family": limiter.family})
-                raise BotPageError(limiter.family)
-            if is_login_page(result.content_type, result.body):
-                raise FetchError("login_page", retryable=False)
-            if not allow_html and looks_like_html(result.content_type, result.body):
-                raise FetchError("html_response", retryable=False)
+            if page_checks and not (expect_json and looks_like_json(result.body)):
+                self._check_page(limiter, result, allow_html=allow_html)
             if not result.body:
                 raise FetchError("empty_response", retryable=False)
             limiter.breaker.record_success()
@@ -248,6 +284,17 @@ class GemHttp:
             result.url = current
             return result
         raise FetchError("too_many_redirects", retryable=False)
+
+    @staticmethod
+    def _check_page(limiter: HostLimiter, result: FetchResult, *, allow_html: bool) -> None:
+        if is_bot_page(result.content_type, result.body):
+            limiter.breaker.trip_bot_page()
+            log.warning("bot page detected; circuit opened", extra={"host_family": limiter.family})
+            raise BotPageError(limiter.family)
+        if is_login_page(result.content_type, result.body):
+            raise FetchError("login_page", retryable=False)
+        if not allow_html and looks_like_html(result.content_type, result.body):
+            raise FetchError("html_response", retryable=False)
 
     async def _single(
         self,

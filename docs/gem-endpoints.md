@@ -11,21 +11,28 @@ POST https://bidplus.gem.gov.in/all-bids-data
 Content-Type: application/x-www-form-urlencoded; charset=UTF-8
 ```
 
-Required headers:
+Session (browser flow, verified from the ap-south-1 instance on 13 December 2026):
+
+1. `GET https://bidplus.gem.gov.in/all-bids` with browser `Accept` and `Accept-Language` headers. The response sets the session cookies (`csrf_gem_cookie`, `ci_session` and F5 `TS*` cookies), which the shared HTTP client keeps in its cookie jar. The page's `loadBids()` passes the CSRF token inline as `'csrf_bd_gem_nk': '<32 hex>'`. The token equals the `csrf_gem_cookie` value (CodeIgniter double-submit).
+2. `POST /all-bids-data` with the jar cookies and the token.
+
+The token is reused for 15 minutes (the cookie lives 1200 s) across all list clients sharing the HTTP client. On `403`, `html_response` or a login page it is refreshed once before the request fails. If the page yields no token, the `csrf_gem_cookie` value is used. If there is no cookie either, the placeholder `dummy` is sent as both cookie and form value; GeM accepted that on 13 December 2026. The session page loads GeM's bot-defense script and is not run through the bot-page check, so it cannot open the circuit breaker. Only the token is read from it.
+
+Required headers on the POST:
 
 | Header | Value |
 |---|---|
 | Accept | `application/json, text/javascript, */*; q=0.01` |
 | Content-Type | `application/x-www-form-urlencoded; charset=UTF-8` |
-| Cookie | `csrf_gem_cookie=dummy` |
+| Cookie | from the cookie jar (never hand-written) |
 | Origin | `https://bidplus.gem.gov.in` |
 | Referer | `https://bidplus.gem.gov.in/all-bids` |
 | X-Requested-With | `XMLHttpRequest` |
 | User-Agent | `GEM_USER_AGENT`, default `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36` |
 
-No login, bootstrap GET or session is needed. GeM checks that the CSRF form value matches the cookie; the working public value is `dummy`.
+Form fields: `payload=<compact JSON>` and `csrf_bd_gem_nk=<session token>`.
 
-Form fields: `payload=<compact JSON>` and `csrf_bd_gem_nk=dummy`.
+The response is JSON but is labelled `Content-Type: text/html; charset=UTF-8`. The client therefore decides by body, not header: a body that parses as a JSON object or array is never treated as HTML, a login page or a bot page (`looks_like_json` in `app/gem/http.py`), and the list request passes `expect_json=True`. A non-JSON body still goes through the bot, login and HTML checks.
 
 Full-walk payload (page is one-based):
 

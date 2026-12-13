@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -20,12 +21,33 @@ IST = ZoneInfo("Asia/Kolkata")
 
 ListSort = Literal["Bid-End-Date-Oldest", "Bid-Start-Date-Latest"]
 
+# The all-bids page passes the CodeIgniter double-submit token inline to loadBids():
+#   url: '.../all-bids-data', ... 'csrf_bd_gem_nk': '<32 hex>'
+# It equals the csrf_gem_cookie cookie value set by the same response.
+_LIST_CSRF = re.compile(
+    r"all-bids-data['\"][\s\S]{0,300}?['\"]csrf_bd_gem_nk['\"]\s*:\s*['\"]([0-9a-f]{32})['\"]"
+)
+
+
+def session_headers(base_url: str, user_agent: str) -> dict[str, str]:
+    """Browser-like headers for GET /all-bids, which sets the session cookies and CSRF token."""
+    return {
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-IN,en;q=0.9",
+        "User-Agent": user_agent,
+    }
+
+
+def extract_list_csrf(html: str) -> str | None:
+    match = _LIST_CSRF.search(html)
+    return match.group(1) if match else None
+
 
 def list_headers(base_url: str, user_agent: str) -> dict[str, str]:
+    """Headers for POST /all-bids-data. Cookies come from the client's cookie jar."""
     return {
         "Accept": "application/json, text/javascript, */*; q=0.01",
         "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-        "Cookie": "csrf_gem_cookie=dummy",
         "Origin": base_url,
         "Referer": f"{base_url}/all-bids",
         "X-Requested-With": "XMLHttpRequest",
@@ -49,11 +71,11 @@ def list_payload(page: int, sort: ListSort = "Bid-End-Date-Oldest", search_bid: 
     }
 
 
-def list_form(payload: dict[str, Any]) -> dict[str, str]:
-    """Form fields: compact JSON payload plus the matching dummy CSRF value."""
+def list_form(payload: dict[str, Any], csrf_token: str) -> dict[str, str]:
+    """Form fields: compact JSON payload plus the CSRF token matching the csrf_gem_cookie cookie."""
     return {
         "payload": json.dumps(payload, separators=(",", ":")),
-        "csrf_bd_gem_nk": "dummy",
+        "csrf_bd_gem_nk": csrf_token,
     }
 
 

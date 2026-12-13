@@ -1,7 +1,9 @@
 """Local fake GeM HTTP server. Test-only.
 
 Implements the exact contract the backend depends on:
-- POST /all-bids-data (strict header/form checks, pagination, moving numFound, exact bid lookup)
+- GET /all-bids (session cookies and the inline csrf_bd_gem_nk token, like GeM's page)
+- POST /all-bids-data (strict header, cookie and token checks, pagination, moving numFound,
+  exact bid lookup). Like GeM, the JSON is labelled text/html by default.
 - GET /showbidDocument/{b_id} (PDF bytes, reverse-auction empty/HTML documents)
 - arbitrary attachment paths, redirects, bot pages and transient failures
 """
@@ -9,6 +11,7 @@ Implements the exact contract the backend depends on:
 from __future__ import annotations
 
 import json
+import secrets
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -19,6 +22,23 @@ from starlette.routing import Route
 
 PAGE_SIZE = 10
 BOT_HTML = b"<html><head><title>Access Denied</title></head><body>Please complete the CAPTCHA</body></html>"
+GEM_LIST_CONTENT_TYPE = "text/html; charset=UTF-8"
+# Shape of GeM's all-bids page: bot-defense loader, a noscript notice, and the token inline in loadBids().
+SESSION_PAGE = """<!DOCTYPE html><html><head><title>All Bids</title>
+<script src="/TSPD/?type=18"></script></head><body>
+<noscript>Please enable JavaScript to view the page content.</noscript>
+<script>
+function initBids() {{ window.param = {{}}; loadBids(1); }}
+function loadBids(page) {{
+  $.ajax({{
+    url: '{base}/all-bids-data',
+    type: 'POST',
+    dataType: 'json',
+    data: {{'payload': JSON.stringify({{page: page, param: window.param, filter: window.filter}}),
+           'csrf_bd_gem_nk': '{token}'}}
+  }});
+}}
+</script></body></html>"""
 
 
 @dataclass
@@ -41,6 +61,15 @@ class FakeGemState:
     request_log: list[tuple[str, str]] = field(default_factory=list)
     header_violations: int = 0
     malformed_list: bool = False
+    list_content_type: str = GEM_LIST_CONTENT_TYPE
+    issued_tokens: list[str] = field(default_factory=list)
+    revoked_tokens: set[str] = field(default_factory=set)
+    session_page_has_token: bool = True
+    session_sets_cookie: bool = True
+    accept_dummy_csrf: bool = False
+
+    def revoke_tokens(self) -> None:
+        self.revoked_tokens.update(self.issued_tokens)
 
     def add_tender(self, **fields: Any) -> dict[str, Any]:
         self.docs.append(fields)
@@ -82,12 +111,31 @@ def make_doc(
 
 REQUIRED_HEADERS = {
     "accept": "application/json, text/javascript, */*; q=0.01",
-    "cookie": "csrf_gem_cookie=dummy",
     "x-requested-with": "XMLHttpRequest",
 }
 
 
 def create_fake_gem(state: FakeGemState) -> Starlette:
+    def token_ok(cookie: str | None, form_token: object) -> bool:
+        if not cookie or cookie != form_token:
+            return False
+        if cookie == "dummy":
+            return state.accept_dummy_csrf
+        return cookie in state.issued_tokens and cookie not in state.revoked_tokens
+
+    async def session_page(request: Request) -> Response:
+        state.request_log.append(("GET", "/all-bids"))
+        if state.bot_mode:
+            return Response(BOT_HTML, media_type="text/html")
+        token = secrets.token_hex(16)
+        state.issued_tokens.append(token)
+        base = f"{request.url.scheme}://{request.url.netloc}"
+        page = SESSION_PAGE.format(base=base, token=token if state.session_page_has_token else "")
+        response = Response(page.encode(), media_type="text/html; charset=UTF-8")
+        if state.session_sets_cookie:
+            response.set_cookie("csrf_gem_cookie", token, max_age=1200, httponly=True)
+        return response
+
     async def all_bids(request: Request) -> Response:
         state.request_log.append(("POST", "/all-bids-data"))
         if state.bot_mode:
@@ -97,7 +145,7 @@ def create_fake_gem(state: FakeGemState) -> Starlette:
         ok = ok and headers.get("content-type", "").startswith("application/x-www-form-urlencoded")
         ok = ok and headers.get("referer", "").endswith("/all-bids") and "origin" in headers
         form = await request.form()
-        ok = ok and form.get("csrf_bd_gem_nk") == "dummy"
+        ok = ok and token_ok(request.cookies.get("csrf_gem_cookie"), form.get("csrf_bd_gem_nk"))
         if not ok:
             state.header_violations += 1
             return Response(b"<html>Invalid request</html>", status_code=403, media_type="text/html")
@@ -107,7 +155,7 @@ def create_fake_gem(state: FakeGemState) -> Starlette:
             state.fail_list_pages[page] -= 1
             return Response(b"upstream error", status_code=503)
         if state.malformed_list:
-            return JSONResponse({"response": {"unexpected": []}})
+            return JSONResponse({"response": {"unexpected": []}}, media_type=state.list_content_type)
         search_bid = payload["param"]["searchBid"]
         docs = state.docs
         if search_bid:
@@ -130,7 +178,7 @@ def create_fake_gem(state: FakeGemState) -> Starlette:
         }
         for bid in state.drop_after_page.pop(page, []):
             state.docs = [d for d in state.docs if _scalar(d.get("b_bid_number")) != bid]
-        return JSONResponse(body)
+        return JSONResponse(body, media_type=state.list_content_type)
 
     async def document(request: Request) -> Response:
         path = request.url.path
@@ -152,6 +200,7 @@ def create_fake_gem(state: FakeGemState) -> Starlette:
 
     return Starlette(
         routes=[
+            Route("/all-bids", session_page, methods=["GET"]),
             Route("/all-bids-data", all_bids, methods=["POST"]),
             Route("/{path:path}", document, methods=["GET"]),
         ]

@@ -51,8 +51,11 @@ async def test_probe_passes_on_the_documented_contract(tmp_path: Path) -> None:
     assert result.sample_bid_number == "GEM/2026/B/7000001"
     assert result.pdf_checked and result.pdf_attachment_links == 1
     assert result.pdf_standard_links_skipped == 1
-    assert [m for m, _ in state.request_log].count("POST") == 1
-    assert len(state.request_log) == 2
+    assert state.request_log == [
+        ("GET", "/all-bids"),
+        ("POST", "/all-bids-data"),
+        ("GET", "/showbidDocument/9000001"),
+    ]
 
 
 @pytest.mark.asyncio
@@ -71,7 +74,7 @@ async def test_probe_reports_bot_page_without_retrying(tmp_path: Path) -> None:
     result = await run(tmp_path, state, fetch_pdf=True)
     assert not result.ok
     assert result.problems == ["list request failed: bot_page"]
-    assert len(state.request_log) == 1
+    assert state.request_log == [("GET", "/all-bids"), ("POST", "/all-bids-data")]
 
 
 @pytest.mark.asyncio

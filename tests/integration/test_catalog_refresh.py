@@ -70,7 +70,9 @@ def test_refresh_walks_all_pages_and_serves_search(client: TestClient, gem_state
     assert run["embedded_count"] == 25
     assert gem_state.header_violations == 0
     # Catalog runs never fetch tender PDFs or attachments.
-    assert {path for _, path in gem_state.request_log} == {"/all-bids-data"}
+    assert {path for _, path in gem_state.request_log} == {"/all-bids", "/all-bids-data"}
+    assert gem_state.request_log[0] == ("GET", "/all-bids")
+    assert [path for _, path in gem_state.request_log].count("/all-bids") == 1
 
     feed = client.get("/v1/tenders").json()
     assert feed["catalog_version"] == 1

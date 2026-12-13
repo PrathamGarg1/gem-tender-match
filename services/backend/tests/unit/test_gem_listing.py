@@ -7,6 +7,7 @@ import pytest
 from app.config.settings import DEFAULT_GEM_USER_AGENT
 from app.gem.listing import (
     SchemaDriftError,
+    extract_list_csrf,
     list_form,
     list_headers,
     list_payload,
@@ -39,10 +40,10 @@ def test_newest_first_and_bid_lookup_payloads() -> None:
         list_payload(0)
 
 
-def test_form_fields_are_compact_json_and_dummy_csrf() -> None:
-    form = list_form(list_payload(2))
+def test_form_fields_are_compact_json_and_session_csrf() -> None:
+    form = list_form(list_payload(2), "0123456789abcdef0123456789abcdef")
     assert set(form) == {"payload", "csrf_bd_gem_nk"}
-    assert form["csrf_bd_gem_nk"] == "dummy"
+    assert form["csrf_bd_gem_nk"] == "0123456789abcdef0123456789abcdef"
     assert " " not in form["payload"]
     assert json.loads(form["payload"])["page"] == 2
 
@@ -52,7 +53,6 @@ def test_required_headers_are_exact() -> None:
     assert headers == {
         "Accept": "application/json, text/javascript, */*; q=0.01",
         "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-        "Cookie": "csrf_gem_cookie=dummy",
         "Origin": "https://bidplus.gem.gov.in",
         "Referer": "https://bidplus.gem.gov.in/all-bids",
         "X-Requested-With": "XMLHttpRequest",
@@ -61,6 +61,23 @@ def test_required_headers_are_exact() -> None:
             "(KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36"
         ),
     }
+
+
+def test_extracts_csrf_token_from_load_bids() -> None:
+    token = "9f86d081884c7d659a2feaa0c55ad015"
+    page = (
+        "<script>function loadBids(page) { $.ajax({ url: 'https://bidplus.gem.gov.in/all-bids-data',"
+        " type: 'POST', dataType: 'json',\n data: {'payload': JSON.stringify({page: page}),"
+        f" 'csrf_bd_gem_nk': '{token}'}}}}); }}</script>"
+    )
+    assert extract_list_csrf(page) == token
+    assert extract_list_csrf(page.replace("'", '"')) == token
+
+
+def test_csrf_token_must_follow_the_list_call() -> None:
+    assert extract_list_csrf("<input name='csrf_bd_gem_nk' value='9f86d081884c7d659a2feaa0c55ad015'>") is None
+    assert extract_list_csrf("'all-bids-data' 'csrf_bd_gem_nk': 'not-a-token'") is None
+    assert extract_list_csrf("") is None
 
 
 def test_parse_response_paths() -> None:

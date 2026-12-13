@@ -11,7 +11,7 @@ from support import test_settings as make_settings
 from app.documents.detect import UnsafeArchiveError, ZipLimits, check_zip, detect_type
 from app.documents.links import discover, raw_uri_links
 from app.documents.urls import UnsafeUrlError, UrlPolicy, is_skipped
-from app.gem.http import FetchError, GemHttp, is_bot_page
+from app.gem.http import FetchError, GemHttp, is_bot_page, is_login_page, looks_like_html, looks_like_json
 
 PUBLIC = UrlPolicy(resolver=lambda host: ["164.100.1.1"])
 
@@ -151,6 +151,34 @@ def test_bot_page_detection() -> None:
     assert is_bot_page("text/html; charset=utf-8", b"<html><title>Access Denied</title></html>")
     assert not is_bot_page("application/pdf", b"%PDF-1.7 captcha-free")
     assert not is_bot_page("text/html", b"<html><body>Bid document not available</body></html>")
+
+
+def test_json_labelled_html_is_not_html_or_a_bot_page() -> None:
+    # GeM's list endpoint sends JSON as text/html; a tender title can contain a bot marker.
+    assert not looks_like_html("text/html; charset=UTF-8", b'{"code":200}')
+    assert not is_bot_page("text/html", b'{"bbt_title":["Security check equipment"]}')
+    assert not is_bot_page("text/html", b'{"bbt_title":["CAPTCHA printer"]}')
+    assert not is_login_page("text/html", b'{"t":"<form> login password"}')
+    assert looks_like_html("text/html", b"<html><body>{}</body></html>")
+    assert looks_like_html("text/html", b"Service unavailable")
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (b'{"a": 1}', True),
+        (b"  \r\n[1, 2]", True),
+        (b'\xef\xbb\xbf {"a": 1}', True),
+        (b'{"a": 1', False),
+        (b"<html>{}</html>", False),
+        (b"1", False),
+        (b'"text"', False),
+        (b"", False),
+        (b"\xff\xfe{", False),
+    ],
+)
+def test_looks_like_json(body: bytes, expected: bool) -> None:
+    assert looks_like_json(body) is expected
 
 
 def _http(tmp_path, handler) -> GemHttp:  # type: ignore[no-untyped-def]
