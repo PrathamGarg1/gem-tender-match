@@ -1,0 +1,141 @@
+import type { ConfigContext, ExpoConfig } from 'expo/config';
+
+type AppEnv = 'development' | 'preview' | 'production';
+
+const APP_ENV = (process.env.APP_ENV ?? 'development') as AppEnv;
+const VERSION = process.env.APP_VERSION ?? '1.0.0';
+const ANDROID_VERSION_CODE = Number(process.env.ANDROID_VERSION_CODE ?? '1');
+const IOS_BUILD_NUMBER = process.env.IOS_BUILD_NUMBER ?? '1';
+const ANDROID_PACKAGE = process.env.ANDROID_APPLICATION_ID ?? 'in.onbusiness.gemtendermatch';
+const IOS_BUNDLE_ID = process.env.IOS_BUNDLE_IDENTIFIER ?? 'in.onbusiness.gemtendermatch';
+const SCHEME = process.env.MOBILE_DEEP_LINK_SCHEME ?? 'onbusinessgem';
+const API_DOMAIN = process.env.API_DOMAIN_NAME ?? '';
+const EAS_PROJECT_ID = process.env.EAS_PROJECT_ID ?? '';
+
+function apiUrl(): string {
+  if (process.env.API_PUBLIC_URL) return process.env.API_PUBLIC_URL;
+  if (APP_ENV !== 'development') {
+    throw new Error('API_PUBLIC_URL is required for preview and production builds.');
+  }
+  return 'http://localhost:8000';
+}
+
+if (!Number.isInteger(ANDROID_VERSION_CODE) || ANDROID_VERSION_CODE < 1) {
+  throw new Error('ANDROID_VERSION_CODE must be a positive integer.');
+}
+
+const universalLinks = API_DOMAIN !== '';
+
+export default ({ config }: ConfigContext): ExpoConfig => ({
+  ...config,
+  name:
+    APP_ENV === 'production' ? 'OnBusiness Tender Match' : `OnBusiness Tender Match (${APP_ENV})`,
+  slug: 'onbusiness-gem-tender-match',
+  owner: process.env.EAS_OWNER || undefined,
+  version: VERSION,
+  runtimeVersion: { policy: 'appVersion' },
+  scheme: SCHEME,
+  orientation: 'default',
+  userInterfaceStyle: 'automatic',
+  icon: './assets/icon.png',
+  ios: {
+    bundleIdentifier: IOS_BUNDLE_ID,
+    buildNumber: IOS_BUILD_NUMBER,
+    supportsTablet: true,
+    associatedDomains: universalLinks ? [`applinks:${API_DOMAIN}`] : undefined,
+    infoPlist: {
+      ITSAppUsesNonExemptEncryption: false,
+    },
+    privacyManifests: {
+      NSPrivacyTracking: false,
+      NSPrivacyTrackingDomains: [],
+      NSPrivacyCollectedDataTypes: [
+        {
+          NSPrivacyCollectedDataType: 'NSPrivacyCollectedDataTypeDeviceID',
+          NSPrivacyCollectedDataTypeLinked: false,
+          NSPrivacyCollectedDataTypeTracking: false,
+          NSPrivacyCollectedDataTypePurposes: ['NSPrivacyCollectedDataTypePurposeAppFunctionality'],
+        },
+      ],
+      NSPrivacyAccessedAPITypes: [
+        {
+          NSPrivacyAccessedAPIType: 'NSPrivacyAccessedAPICategoryUserDefaults',
+          NSPrivacyAccessedAPITypeReasons: ['CA92.1'],
+        },
+        {
+          NSPrivacyAccessedAPIType: 'NSPrivacyAccessedAPICategoryFileTimestamp',
+          NSPrivacyAccessedAPITypeReasons: ['0A2A.1', '3B52.1', 'C617.1'],
+        },
+        {
+          NSPrivacyAccessedAPIType: 'NSPrivacyAccessedAPICategoryDiskSpace',
+          NSPrivacyAccessedAPITypeReasons: ['E174.1', '85F4.1'],
+        },
+        {
+          NSPrivacyAccessedAPIType: 'NSPrivacyAccessedAPICategorySystemBootTime',
+          NSPrivacyAccessedAPITypeReasons: ['35F9.1'],
+        },
+      ],
+    },
+  },
+  android: {
+    package: ANDROID_PACKAGE,
+    googleServicesFile: process.env.GOOGLE_SERVICES_JSON || undefined,
+    versionCode: ANDROID_VERSION_CODE,
+    adaptiveIcon: {
+      foregroundImage: './assets/adaptive-icon.png',
+      monochromeImage: './assets/adaptive-icon-monochrome.png',
+      backgroundColor: '#1B4A8F',
+    },
+    predictiveBackGestureEnabled: true,
+    allowBackup: false,
+    permissions: ['android.permission.POST_NOTIFICATIONS'],
+    blockedPermissions: [
+      'android.permission.RECORD_AUDIO',
+      'android.permission.READ_EXTERNAL_STORAGE',
+      'android.permission.WRITE_EXTERNAL_STORAGE',
+      'android.permission.SYSTEM_ALERT_WINDOW',
+    ],
+    intentFilters: universalLinks
+      ? [
+          {
+            action: 'VIEW',
+            autoVerify: true,
+            data: [{ scheme: 'https', host: API_DOMAIN, pathPrefix: '/analysis/' }],
+            category: ['BROWSABLE', 'DEFAULT'],
+          },
+        ]
+      : undefined,
+  },
+  plugins: [
+    'expo-router',
+    'expo-secure-store',
+    [
+      'expo-notifications',
+      {
+        icon: './assets/notification-icon.png',
+        color: '#1B4A8F',
+        defaultChannel: 'analysis-ready',
+        enableBackgroundRemoteNotifications: false,
+      },
+    ],
+    [
+      'expo-splash-screen',
+      {
+        image: './assets/splash.png',
+        imageWidth: 240,
+        resizeMode: 'contain',
+        backgroundColor: '#F7F6F2',
+        dark: { image: './assets/splash-dark.png', backgroundColor: '#121417' },
+      },
+    ],
+  ],
+  experiments: { typedRoutes: false },
+  extra: {
+    appEnv: APP_ENV,
+    apiUrl: apiUrl(),
+    deepLinkScheme: SCHEME,
+    apnsEnvironment: APP_ENV === 'development' ? 'development' : 'production',
+    privacyPolicyUrl: process.env.PRIVACY_POLICY_URL ?? `${apiUrl()}/privacy`,
+    eas: EAS_PROJECT_ID ? { projectId: EAS_PROJECT_ID } : undefined,
+  },
+});

@@ -1,0 +1,67 @@
+{
+  "name": "@onbusiness/mobile",
+  "version": "1.0.0",
+  "private": true,
+  "main": "expo-router/entry",
+  "scripts": {
+    "start": "expo start",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
+    "typecheck": "tsc --noEmit",
+    "lint": "prettier --check app src __tests__ app.config.ts",
+    "test": "jest --ci",
+    "config:check": "expo config --type public --json > /dev/null",
+    "doctor": "expo-doctor",
+    "export:check": "expo export --platform android --platform ios --output-dir /tmp/onbusiness-mobile-export"
+  },
+  "dependencies": {
+    "@expo/vector-icons": "^15.0.2",
+    "@onbusiness/api-client": "workspace:*",
+    "@onbusiness/design-tokens": "workspace:*",
+    "@onbusiness/shared-types": "workspace:*",
+    "@react-native-community/netinfo": "12.0.1",
+    "expo": "~58.1.3",
+    "expo-application": "~58.1.2",
+    "expo-constants": "~58.0.16",
+    "expo-crypto": "~58.0.9",
+    "expo-dev-client": "~58.0.23",
+    "expo-device": "~58.0.5",
+    "expo-font": "~58.0.12",
+    "expo-linking": "~58.0.17",
+    "expo-notifications": "~58.1.11",
+    "expo-router": "~58.1.0",
+    "expo-secure-store": "~58.0.4",
+    "expo-splash-screen": "~58.0.15",
+    "expo-status-bar": "~58.0.6",
+    "expo-system-ui": "~58.0.7",
+    "expo-web-browser": "~58.1.0",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-screens": "~4.31.0"
+  },
+  "devDependencies": {
+    "@testing-library/react-native": "14.1.1",
+    "@types/jest": "30.0.0",
+    "@types/node": "22.20.8",
+    "@types/react": "~19.3.0",
+    "expo-doctor": "1.21.9",
+    "jest": "30.5.2",
+    "jest-expo": "~58.0.16",
+    "test-renderer": "1.3.3",
+    "typescript": "~6.0.3"
+  },
+  "jest": {
+    "preset": "jest-expo",
+    "setupFiles": [
+      "./jest.setup.ts"
+    ],
+    "testMatch": [
+      "<rootDir>/__tests__/**/*.test.ts?(x)"
+    ],
+    "transformIgnorePatterns": [
+      "node_modules/(?!(?:.pnpm/[^/]+/node_modules/)?((jest-)?react-native|@react-native(-community)?|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|react-navigation|@react-navigation/.*|standard-navigation|openapi-fetch|@onbusiness/.*))"
+    ]
+  }
+}
