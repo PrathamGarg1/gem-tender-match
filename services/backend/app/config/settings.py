@@ -83,7 +83,8 @@ class Settings(BaseSettings):
     # downloads keep gem_bidplus_rps. The walk drops to one request at a time at
     # gem_bidplus_rps after any 429, 403, HTML or bot page.
     gem_list_concurrency: int = Field(default=20, ge=1, le=50)
-    gem_list_rps: float = Field(default=20.0, gt=0)
+    # Cap on list request starts per second; unset means gem_list_concurrency.
+    gem_list_rps: float | None = Field(default=None, gt=0)
     gem_max_file_bytes: int = 50_000_000
     gem_max_tender_bytes: int = 250_000_000
     gem_max_pdf_pages: int = 1000
@@ -107,7 +108,8 @@ class Settings(BaseSettings):
     embedding_model_name: str = "BAAI/bge-small-en-v1.5"
     embedding_model_dir: Path | None = None
     embedding_workers: int = Field(default=4, ge=1, le=8)
-    embedding_batch_size: int = Field(default=256, ge=16, le=1024)
+    # Measured on 4 x86 cores: 64 beat 256 by about 25 percent (less padding of short titles).
+    embedding_batch_size: int = Field(default=64, ge=8, le=1024)
 
     job_token_hmac_secret_arn: str | None = None
     job_token_previous_hmac_secret_arn: str | None = None

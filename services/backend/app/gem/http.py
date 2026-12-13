@@ -150,7 +150,7 @@ class GemHttp:
                 "other": settings.gem_other_max_in_flight,
             },
             cooldown_s=settings.gem_circuit_cooldown_s,
-            list_rps=settings.gem_list_rps,
+            list_rps=settings.gem_list_rps or float(settings.gem_list_concurrency),
             list_in_flight=settings.gem_list_concurrency,
             list_host=urlsplit(settings.gem_bidplus_base_url).hostname or "bidplus.gem.gov.in",
         )

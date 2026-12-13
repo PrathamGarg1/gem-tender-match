@@ -8,7 +8,7 @@ A full walk of roughly 50,000 open tenders at 10 rows per page takes 40 to 60 mi
 
 ## Decision
 
-1. The walk writes normalized rows to `catalog_run_rows` and records the page checkpoint in `catalog_runs.checkpoint_json` after every page.
+1. The walk fetches list pages concurrently and writes each page's normalized rows to `catalog_run_rows` in the same transaction as the checkpoint in `catalog_runs.checkpoint_json`. The checkpoint is a watermark (every page up to it is done) plus the finished pages above it, because pages finish out of order.
 2. After a complete walk, the diff against `tenders` determines new, changed and closed rows. Only new or changed title/category inputs are embedded (all open rows for a full rebuild) into `catalog_run_embeddings`, also resumable.
 3. A new matrix is assembled and validated (float32, 384 dimensions, unit norm, finite, one row per open bid, no duplicates). Its manifest and `vectors.npz` are written to `search-index/{catalog_version}/`.
 4. One SQLite transaction upserts tenders, marks unseen bids closed, updates embeddings and FTS rows and increments `catalog_version`.

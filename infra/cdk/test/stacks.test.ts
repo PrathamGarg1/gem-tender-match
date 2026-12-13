@@ -7,7 +7,7 @@ import * as s3 from 'aws-cdk-lib/aws-s3';
 import { AwsSolutionsChecks } from 'cdk-nag';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { ApplicationStack } from '../lib/application-stack.js';
-import { loadConfig, type DeploymentConfig } from '../lib/config.js';
+import { isBurstable, loadConfig, type DeploymentConfig } from '../lib/config.js';
 import { StatefulStack } from '../lib/stateful-stack.js';
 
 const CONTEXT: Record<string, string> = {};
@@ -133,7 +133,34 @@ describe('production', () => {
       VolumeType: 'gp3',
       Encrypted: true,
     });
-    t.application.hasResourceProperties('AWS::EC2::VolumeAttachment', { Device: '/dev/sdf' });
+  });
+
+  it('lets the instance attach the data volume itself, so replacing the instance works', () => {
+    // A CloudFormation attachment would be replaced before the old instance lets go.
+    t.application.resourceCountIs('AWS::EC2::VolumeAttachment', 0);
+    const statements = Object.values(t.application.findResources('AWS::IAM::Policy')).flatMap(
+      (p) =>
+        (
+          p as {
+            Properties: { PolicyDocument: { Statement: Record<string, unknown>[] } };
+          }
+        ).Properties.PolicyDocument.Statement,
+    );
+    const attach = statements.filter((s) => s.Action === 'ec2:AttachVolume');
+    expect(attach.map((s) => s.Sid).sort()).toEqual([
+      'AttachDataVolume',
+      'AttachToThisStacksInstance',
+    ]);
+    const volume = JSON.stringify(attach.find((s) => s.Sid === 'AttachDataVolume')?.Resource);
+    expect(volume).toMatch(/:volume\//);
+    expect(volume).not.toContain('volume/*');
+    expect(attach.find((s) => s.Sid === 'AttachToThisStacksInstance')?.Condition).toEqual({
+      StringEquals: {
+        'aws:ResourceTag/aws:cloudformation:stack-name': 'App',
+      },
+    });
+    const userData = JSON.stringify(t.application.findResources('AWS::EC2::Instance'));
+    expect(userData).toContain('DATA_VOLUME_ID=');
   });
 
   it('never puts push-provider credentials in the stacks', () => {
@@ -155,7 +182,7 @@ describe('production', () => {
   it('runs one Graviton instance with IMDSv2, no key pair, no SSH and a stable Elastic IP', () => {
     t.application.resourceCountIs('AWS::EC2::Instance', 1);
     t.application.hasResourceProperties('AWS::EC2::Instance', {
-      InstanceType: 't4g.medium',
+      InstanceType: 'c7g.xlarge',
       AvailabilityZone: 'ap-south-1b',
       KeyName: Match.absent(),
       ImageId: { Ref: Match.stringLikeRegexp('al2023.*arm64') },
@@ -273,6 +300,26 @@ describe('production', () => {
     expect(JSON.stringify(t.application.toJSON())).not.toContain('AdministratorAccess');
   });
 
+  it('lets the instance read only the named tuning parameters', () => {
+    const statements = Object.values(t.application.findResources('AWS::IAM::Policy')).flatMap(
+      (p) =>
+        (
+          p as {
+            Properties: {
+              PolicyDocument: { Statement: { Sid?: string; Action: unknown; Resource: unknown }[] };
+            };
+          }
+        ).Properties.PolicyDocument.Statement,
+    );
+    const tuning = statements.find((s) => s.Sid === 'TuningParameters');
+    expect(tuning?.Action).toBe('ssm:GetParameters');
+    const resources = JSON.stringify(tuning?.Resource);
+    expect(resources).toContain(
+      'parameter/onbusiness/gem-tender-match/prod/tuning/gem-list-concurrency',
+    );
+    expect(resources).not.toContain('*');
+  });
+
   it('sets short log retention and the required alarms', () => {
     t.application.allResourcesProperties('AWS::Logs::LogGroup', {
       RetentionInDays: Match.anyValue(),
@@ -283,8 +330,6 @@ describe('production', () => {
     expect(names.sort()).toEqual(
       [
         'backup-restore-test',
-        'cpu-credit-balance',
-        'cpu-surplus-charges',
         'data-disk-space',
         'instance-status-check',
         'memory',
@@ -324,6 +369,27 @@ describe('development', () => {
     t.stateful.hasResource('AWS::S3::Bucket', { DeletionPolicy: 'Delete' });
     t.stateful.hasResourceProperties('AWS::Cognito::UserPool', { MfaConfiguration: 'OPTIONAL' });
     t.application.hasResourceProperties('AWS::EC2::Instance', { InstanceType: 't4g.medium' });
+    t.application.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      AlarmName: 'onbusiness-gem-dev-cpu-credit-balance',
+      MetricName: 'CPUCreditBalance',
+    });
+    t.application.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      AlarmName: 'onbusiness-gem-dev-cpu-surplus-charges',
+    });
+  }, 120_000);
+});
+
+describe('instance type override', () => {
+  it('adds the CPU credit alarms only for burstable types such as the t4g.xlarge fallback', () => {
+    const t = build(config({ instanceType: 't4g.xlarge' }));
+    t.application.hasResourceProperties('AWS::EC2::Instance', { InstanceType: 't4g.xlarge' });
+    const names = Object.values(t.application.findResources('AWS::CloudWatch::Alarm')).map(
+      (a) => (a as { Properties: { AlarmName: string } }).Properties.AlarmName,
+    );
+    expect(names).toContain('onbusiness-gem-prod-cpu-credit-balance');
+    expect(names).toContain('onbusiness-gem-prod-cpu-surplus-charges');
+    expect(isBurstable('c7g.xlarge')).toBe(false);
+    expect(isBurstable('t4g.large')).toBe(true);
   }, 120_000);
 });
 

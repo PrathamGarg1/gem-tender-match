@@ -47,7 +47,7 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_defaults_without_parameters() -> None:
     settings = Settings(app_env="test")
     assert settings.gem_list_concurrency == 20
-    assert settings.gem_list_rps == 20.0
+    assert settings.gem_list_rps is None
     assert settings.bedrock_concurrency == 8
     assert settings.embedding_workers == 4
     assert settings.ocr_workers == 4

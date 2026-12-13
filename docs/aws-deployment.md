@@ -14,7 +14,7 @@ application). Development and production use the same stacks with `ENV_NAME=dev`
 | Stack                         | Contents                                                                                                                                                                                                                                                                                                           |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `OnBusinessGem-Prod-Stateful` | KMS key (rotation on), versioned private S3 bucket, ECR repository (immutable tags, scan on push, keep 10), Cognito admin pool (no self sign-up, TOTP MFA required in prod, `admins` group, hosted sign-in domain, PKCE public client), two generated HMAC secrets, the 30 GiB encrypted gp3 SQLite data volume |
-| `OnBusinessGem-Prod-App`      | VPC with two public subnets and no NAT, ALB (HTTPS, HTTP redirect, idle timeout 120 s), ACM certificate (DNS validated) unless one is supplied, Route 53 alias, one t4g.medium instance (IMDSv2, no key pair, no SSH, SSM only) with an Elastic IP, log groups, alarms and an encrypted alarm topic              |
+| `OnBusinessGem-Prod-App`      | VPC with two public subnets and no NAT, ALB (HTTPS, HTTP redirect, idle timeout 120 s), ACM certificate (DNS validated) unless one is supplied, Route 53 alias, one instance, c7g.xlarge in production and t4g.medium in development (IMDSv2, no key pair, no SSH, SSM only) with an Elastic IP, log groups, alarms and an encrypted alarm topic              |
 
 Production keeps the stateful resources on stack deletion and has termination protection on
 the stateful stack. Development removes them.
@@ -141,11 +141,58 @@ CloudFormation does not reset it on later deploys because its template value nev
 
 Infrastructure changes: `scripts/deploy/diff.sh`, then `scripts/deploy/deploy.sh`.
 
+## Instance type
+
+Production runs c7g.xlarge (4 Graviton vCPUs, 8 GiB, not burstable) so catalog rebuilds, OCR
+and embedding run at full speed. Development runs t4g.medium. The CPU credit alarms exist only
+for burstable (T) types.
+
+To change the type without a code change, set `INSTANCE_TYPE` (CDK context `instanceType`)
+for diff and deploy. Any Graviton type is accepted:
+
+```bash
+INSTANCE_TYPE=t4g.xlarge ENV_NAME=prod scripts/deploy/diff.sh     # e.g. if c7g.xlarge has no capacity
+INSTANCE_TYPE=t4g.xlarge ENV_NAME=prod scripts/deploy/deploy.sh
+```
+
+A type change alone stops and starts the instance in place (a few minutes of downtime). To
+bump the type only for a full index rebuild (for example t4g.large or t4g.xlarge in
+development), deploy with the variable, run the rebuild, then deploy again without it. Every
+later deploy must set the same variable to keep the type, because the default comes from
+`infra/cdk/lib/config.ts`.
+
 ## Instance replacement
 
-Replacing the instance (for example a new AMI) keeps the data volume, bucket, key and pool.
-The new instance mounts the same volume by its filesystem UUID and restores from S3 only if
-`app.db` is missing. The volume lives in `ap-south-1b`; the instance must stay in that zone.
+Changes to user data (anything under `infra/cdk/instance/`) or a new Amazon Linux AMI replace
+the instance. Replacement keeps the data volume, bucket, key and pool. `scripts/deploy/diff.sh`
+shows it as the `App` instance being destroyed and a new one created.
+
+The data volume is attached by the instance itself (`install.sh`), not by CloudFormation. The
+new instance boots, takes over the Elastic IP and the load balancer target, and waits until
+CloudFormation terminates the old instance at the end of the update. Termination shuts the old
+instance down cleanly, which releases the volume; the new instance then attaches it, mounts it
+by its filesystem UUID and starts the service. It restores from S3 only if `app.db` is
+missing. Expect a few minutes of downtime. The volume lives in `ap-south-1b`; the instance must
+stay in that zone.
+
+Before a replacement:
+
+- Wait until no catalog run is active. A run interrupted by the replacement can be resumed.
+- Stacks deployed before the instance attached its own volume still have a CloudFormation
+  `DataAttachment`, which the update deletes while the old instance is running. Stop the
+  service and unmount the volume first so the detach is clean. The update then removes it:
+
+  ```bash
+  aws ssm send-command --region ap-south-1 --document-name AWS-RunShellScript \
+    --instance-ids <old-instance-id> --parameters 'commands=["systemctl stop onbusiness-gem.service litestream.service","sync","umount /var/lib/onbusiness-gem"]'
+  ```
+
+  If the update fails and rolls back, the old instance keeps the volume: start the services
+  again with `mount /var/lib/onbusiness-gem && systemctl start litestream.service onbusiness-gem.service`.
+
+If the new instance cannot get the volume within 45 minutes, `install.sh` stops without
+starting the service (see `/var/log/onbusiness-gem/install.log`). Once the volume is
+available, run `/opt/onbusiness-gem/instance/install.sh` on the instance again.
 
 ## Deleting
 

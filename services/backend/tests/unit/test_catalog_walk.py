@@ -91,3 +91,15 @@ def test_list_lane_has_its_own_limits_and_shares_the_breaker() -> None:
     assert lane.breaker is pdfs.breaker
     # The lane applies only to the list host.
     assert registry.for_host("mkp.gem.gov.in", LIST_LANE) is registry.family("mkp.gem.gov.in")
+
+
+def test_list_rate_defaults_to_the_concurrency() -> None:
+    from app.config.settings import Settings
+    from app.gem.http import GemHttp
+
+    lane = GemHttp(Settings(app_env="test", gem_list_concurrency=50)).limiters.list_lane
+    assert (lane.rate_per_s, lane.max_in_flight) == (50.0, 50)
+    lane = GemHttp(Settings(app_env="test", gem_list_rps=5.0)).limiters.list_lane
+    assert (lane.rate_per_s, lane.max_in_flight) == (5.0, 20)
+    pdfs = GemHttp(Settings(app_env="test")).limiters.for_host("bidplus.gem.gov.in")
+    assert (pdfs.rate_per_s, pdfs.max_in_flight) == (2.0, 4)

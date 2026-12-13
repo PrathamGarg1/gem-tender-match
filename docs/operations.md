@@ -5,7 +5,7 @@ AWS credentials for account 439446323592; see `docs/aws-deployment.md`.
 
 ## What runs where
 
-One t4g.medium instance runs one container: the API, the durable job worker and the admin
+One instance (c7g.xlarge in production, t4g.medium in development) runs one container: the API, the durable job worker and the admin
 dashboard in a single Uvicorn process, which is the only SQLite writer. Systemd units on the
 host:
 
@@ -27,8 +27,8 @@ All alarms notify the alarm topic (and its e-mail subscription, if configured).
 | `instance-status-check`  | EC2 status check fails in two consecutive 5-minute periods     | Console: reboot; if it persists, stop and start (the data volume stays)     |
 | `data-disk-space`        | `/var/lib/onbusiness-gem` above 80 % for 10 minutes            | Check temp files and object cache; grow the gp3 volume online if needed     |
 | `memory`                 | Memory above 90 % for 15 minutes                               | Look for a stuck OCR job in app logs; restart with `update_instance.sh`     |
-| `cpu-credit-balance`     | Credit balance below 30 for 15 minutes                         | Sustained OCR or a catalog rebuild; let it finish or pause it               |
-| `cpu-surplus-charges`    | Any surplus credits charged                                    | Same as above; consider t4g.large if it is routine                          |
+| `cpu-credit-balance`     | Credit balance below 30 for 15 minutes (burstable types only)  | Sustained OCR or a catalog rebuild; let it finish or pause it               |
+| `cpu-surplus-charges`    | Any surplus credits charged (burstable types only)             | Same as above; consider a larger or non-burstable type if it is routine     |
 | `target-5xx`             | More than 10 5xx responses in 5 minutes                        | App logs by correlation ID; `/v1/health/ready`                              |
 | `oldest-queued-read`     | Oldest queued read older than 15 minutes, for 10 minutes       | GeM circuit open (bot page) or Bedrock throttling; see app logs             |
 | `tender-read-failures`   | More than 20 failed reads in an hour                           | Run `scripts/deploy/gem_probe.sh`; check the GeM contract                   |
@@ -67,7 +67,9 @@ refresh, and the old index keeps serving until it finishes. The dashboard asks y
 - **Cancel**: **Cancel run** stops after the current step. The run can be resumed for 24
   hours.
 - **Interrupted** (application restart or instance replacement during a run): the run appears
-  under **Resume an interrupted run** and continues from its last checkpointed GeM page.
+  under **Resume an interrupted run** and fetches every GeM page the checkpoint does not
+  record as finished. Pages finish out of order, so the checkpoint keeps a watermark plus the
+  finished pages above it; no page is skipped.
 - Only one refresh or rebuild runs at a time. A second start returns "Another catalog run is
   already active."
 - Resumable runs older than 24 hours cannot be resumed. Start a new refresh instead.

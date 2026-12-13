@@ -75,7 +75,7 @@ def _worker_embed(texts: list[str]) -> bytes:
 
 
 class FastEmbedEmbedder:
-    def __init__(self, model_dir: Path, model_name: str, workers: int = 4, batch_size: int = 256) -> None:
+    def __init__(self, model_dir: Path, model_name: str, workers: int = 4, batch_size: int = 64) -> None:
         manifest = verify_artifact(model_dir)
         from fastembed import TextEmbedding
 
@@ -103,7 +103,7 @@ class FastEmbedEmbedder:
     def embed_documents(self, texts: Sequence[str]) -> Matrix:
         if not texts:
             return np.zeros((0, self.dimensions), dtype=np.float32)
-        # Large batches amortise ONNX overhead; small inputs still spread over every worker.
+        # One batch per task keeps every worker busy, including for small inputs.
         chunk = max(1, min(self._batch_size, math.ceil(len(texts) / self._workers)))
         chunks = [list(texts[i : i + chunk]) for i in range(0, len(texts), chunk)]
         results = list(self._get_pool().map(_worker_embed, chunks))

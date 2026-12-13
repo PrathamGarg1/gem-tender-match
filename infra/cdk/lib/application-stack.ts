@@ -25,7 +25,7 @@ import * as sns from 'aws-cdk-lib/aws-sns';
 import * as subscriptions from 'aws-cdk-lib/aws-sns-subscriptions';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
-import { APP_NAME, CONTAINER_PORT, names, type DeploymentConfig } from './config.js';
+import { APP_NAME, CONTAINER_PORT, isBurstable, names, type DeploymentConfig } from './config.js';
 import type { StatefulStack } from './stateful-stack.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -191,13 +191,11 @@ export class ApplicationStack extends Stack {
         },
       ],
     });
-    // The retained data volume attaches to whichever instance is current. Volumes attached
-    // after launch are not deleted when the instance terminates.
-    new ec2.CfnVolumeAttachment(this, 'DataAttachment', {
-      instanceId: this.instance.instanceId,
-      volumeId: s.dataVolume.volumeId,
-      device: '/dev/sdf',
-    });
+    // The instance attaches the retained data volume itself (install.sh). A CloudFormation
+    // VolumeAttachment cannot follow a replacement: it would attach the volume to the new
+    // instance while the old one still holds it. The new instance waits until CloudFormation
+    // terminates the old one, which releases the volume. Volumes attached after launch are
+    // not deleted when the instance terminates.
 
     // Stable outbound identity toward GeM, reassociated on every replacement.
     const eip = new ec2.CfnEIP(this, 'EgressIp', {
@@ -433,6 +431,15 @@ export class ApplicationStack extends Stack {
     );
     role.addToPolicy(
       new iam.PolicyStatement({
+        sid: 'TuningParameters',
+        actions: ['ssm:GetParameters'],
+        resources: n.tuningParameters.map(
+          (name) => `arn:aws:ssm:${this.region}:${this.account}:parameter${name}`,
+        ),
+      }),
+    );
+    role.addToPolicy(
+      new iam.PolicyStatement({
         sid: 'Logs',
         actions: ['logs:CreateLogStream', 'logs:PutLogEvents', 'logs:DescribeLogStreams'],
         resources: [g.appLogs, g.systemLogs, g.metricLogs].flatMap((lg) => [
@@ -449,6 +456,31 @@ export class ApplicationStack extends Stack {
         conditions: {
           StringLike: { 'cloudwatch:namespace': [METRICS_NAMESPACE, `${METRICS_NAMESPACE}/*`] },
         },
+      }),
+    );
+    role.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'AttachDataVolume',
+        actions: ['ec2:AttachVolume'],
+        resources: [`arn:aws:ec2:${this.region}:${this.account}:volume/${s.dataVolume.volumeId}`],
+      }),
+    );
+    role.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'AttachToThisStacksInstance',
+        actions: ['ec2:AttachVolume'],
+        resources: [`arn:aws:ec2:${this.region}:${this.account}:instance/*`],
+        conditions: {
+          StringEquals: { 'aws:ResourceTag/aws:cloudformation:stack-name': this.stackName },
+        },
+      }),
+    );
+    role.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'DataVolumeKeyGrant',
+        actions: ['kms:CreateGrant'],
+        resources: [s.key.keyArn],
+        conditions: { Bool: { 'kms:GrantIsForAWSResource': 'true' } },
       }),
     );
     role.addToPolicy(
@@ -529,28 +561,30 @@ export class ApplicationStack extends Stack {
         treatMissingData: cloudwatch.TreatMissingData.BREACHING,
       }),
     );
-    add(
-      new cloudwatch.Alarm(this, 'CpuCreditAlarm', {
-        alarmName: `${prefix}-cpu-credit-balance`,
-        alarmDescription: 'Burstable CPU credit balance low',
-        metric: ec2Metric('CPUCreditBalance', 'Minimum'),
-        threshold: 30,
-        comparisonOperator: cloudwatch.ComparisonOperator.LESS_THAN_THRESHOLD,
-        evaluationPeriods: 3,
-        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
-      }),
-    );
-    add(
-      new cloudwatch.Alarm(this, 'CpuSurplusAlarm', {
-        alarmName: `${prefix}-cpu-surplus-charges`,
-        alarmDescription: 'Unlimited mode surplus credits are being charged',
-        metric: ec2Metric('CPUSurplusCreditsCharged', 'Sum'),
-        threshold: 0,
-        comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
-        evaluationPeriods: 1,
-        treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
-      }),
-    );
+    if (isBurstable(c.instanceType)) {
+      add(
+        new cloudwatch.Alarm(this, 'CpuCreditAlarm', {
+          alarmName: `${prefix}-cpu-credit-balance`,
+          alarmDescription: 'Burstable CPU credit balance low',
+          metric: ec2Metric('CPUCreditBalance', 'Minimum'),
+          threshold: 30,
+          comparisonOperator: cloudwatch.ComparisonOperator.LESS_THAN_THRESHOLD,
+          evaluationPeriods: 3,
+          treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+        }),
+      );
+      add(
+        new cloudwatch.Alarm(this, 'CpuSurplusAlarm', {
+          alarmName: `${prefix}-cpu-surplus-charges`,
+          alarmDescription: 'Unlimited mode surplus credits are being charged',
+          metric: ec2Metric('CPUSurplusCreditsCharged', 'Sum'),
+          threshold: 0,
+          comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+          evaluationPeriods: 1,
+          treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+        }),
+      );
+    }
     add(
       new cloudwatch.Alarm(this, 'Target5xxAlarm', {
         alarmName: `${prefix}-target-5xx`,
@@ -611,7 +645,7 @@ export class ApplicationStack extends Stack {
     ack(
       role,
       'AwsSolutions-IAM5',
-      'Wildcards are limited to object keys under exact S3 prefixes, SNS endpoints under the three named platform applications, log streams in the three app log groups, the CDK asset object, PutMetricData constrained by namespace, and read-only ec2 Describe calls the CloudWatch agent needs.',
+      'Wildcards are limited to object keys under exact S3 prefixes, SNS endpoints under the three named platform applications, log streams in the three app log groups, the CDK asset object, PutMetricData constrained by namespace, and read-only ec2 Describe calls the CloudWatch agent needs, and AttachVolume for the one data volume onto instances this stack created.',
     );
     ack(
       this,
@@ -626,7 +660,7 @@ export class ApplicationStack extends Stack {
     ack(
       this,
       'AwsSolutions-EC28',
-      'One t4g.medium; detailed monitoring adds cost without changing the 5 minute alarms.',
+      'One instance; detailed monitoring adds cost without changing the 5 minute alarms.',
     );
     ack(
       this,
