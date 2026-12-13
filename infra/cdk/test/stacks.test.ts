@@ -118,8 +118,8 @@ describe('production', () => {
       AllowedOAuthFlows: ['code'],
       AllowedOAuthFlowsUserPoolClient: true,
       AllowedOAuthScopes: ['openid', 'email'],
-      CallbackURLs: ['https://api.gem.onbusiness.in/admin/callback'],
-      LogoutURLs: ['https://api.gem.onbusiness.in/admin/'],
+      CallbackURLs: ['https://api.mobile.onbusiness.in/admin/callback'],
+      LogoutURLs: ['https://api.mobile.onbusiness.in/admin/'],
       EnableTokenRevocation: true,
       PreventUserExistenceErrors: 'ENABLED',
     });
@@ -213,11 +213,11 @@ describe('production', () => {
       ]),
     });
     t.application.hasResourceProperties('AWS::CertificateManager::Certificate', {
-      DomainName: 'api.gem.onbusiness.in',
+      DomainName: 'api.mobile.onbusiness.in',
       ValidationMethod: 'DNS',
     });
     t.application.hasResourceProperties('AWS::Route53::RecordSet', {
-      Name: 'api.gem.onbusiness.in.',
+      Name: 'api.mobile.onbusiness.in.',
       Type: 'A',
     });
     expect(
@@ -338,13 +338,13 @@ describe('configuration', () => {
     );
   });
 
-  it('defaults to the gem.onbusiness.in zone: api for prod, api-dev for dev', () => {
+  it('defaults to the mobile.onbusiness.in zone: api for prod, api-dev for dev', () => {
     expect(config()).toMatchObject({
-      domainName: 'api.gem.onbusiness.in',
-      hostedZoneName: 'gem.onbusiness.in',
-      hostedZoneId: 'Z10197113V4APZMK66CXS',
+      domainName: 'api.mobile.onbusiness.in',
+      hostedZoneName: 'mobile.onbusiness.in',
+      hostedZoneId: 'Z10186111GMKA8FBDSBOM',
     });
-    expect(config({ envName: 'dev' }).domainName).toBe('api-dev.gem.onbusiness.in');
+    expect(config({ envName: 'dev' }).domainName).toBe('api-dev.mobile.onbusiness.in');
     expect(config({ domainName: 'api.example.in', hostedZoneName: 'example.in' }).domainName).toBe(
       'api.example.in',
     );

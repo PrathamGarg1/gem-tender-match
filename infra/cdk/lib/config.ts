@@ -2,8 +2,8 @@
  * Deployment configuration. Development and production share the same stacks; only these
  * values differ. Everything synth needs is explicit, so `cdk synth` never queries AWS.
  *
- * The domain defaults to the Route 53 zone gem.onbusiness.in, delegated from GoDaddy, which
- * holds onbusiness.in: api.gem.onbusiness.in for prod, api-dev.gem.onbusiness.in for dev.
+ * The domain defaults to the Route 53 zone mobile.onbusiness.in, delegated from GoDaddy, which
+ * holds onbusiness.in: api.mobile.onbusiness.in for prod, api-dev.mobile.onbusiness.in for dev.
  * Overrides come from CDK context (`-c key=value`) or environment variables, never from
  * cdk.context.json. None are secrets.
  */
@@ -41,8 +41,8 @@ export interface DeploymentConfig {
 }
 
 export const DEFAULT_ACCOUNT = '439446323592';
-export const DEFAULT_HOSTED_ZONE_NAME = 'gem.onbusiness.in';
-export const DEFAULT_HOSTED_ZONE_ID = 'Z10197113V4APZMK66CXS';
+export const DEFAULT_HOSTED_ZONE_NAME = 'mobile.onbusiness.in';
+export const DEFAULT_HOSTED_ZONE_ID = 'Z10186111GMKA8FBDSBOM';
 export const DEFAULT_MODEL_ID = 'openai.gpt-oss-120b-1:0';
 export const APP_NAME = 'onbusiness-gem';
 export const CONTAINER_PORT = 8000;
@@ -158,7 +158,7 @@ function validate(c: DeploymentConfig): void {
     throw new Error('the load balancer needs two different Availability Zones');
   }
   if (!/^Z[A-Z0-9]{1,32}$/.test(c.hostedZoneId)) {
-    throw new Error('hostedZoneId must be a Route 53 hosted zone ID such as Z10197113V4APZMK66CXS');
+    throw new Error('hostedZoneId must be a Route 53 hosted zone ID such as Z10186111GMKA8FBDSBOM');
   }
   if (!c.domainName.endsWith(c.hostedZoneName.replace(/\.$/, ''))) {
     throw new Error('domainName must be inside hostedZoneName');

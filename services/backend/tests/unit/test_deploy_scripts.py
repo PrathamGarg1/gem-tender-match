@@ -176,12 +176,12 @@ esac""",
     ("zone", "code", "expected"),
     [
         (
-            "gem.onbusiness.in.,false",
+            "mobile.onbusiness.in.,false",
             1,
-            "domain api.gem.onbusiness.in in hosted zone gem.onbusiness.in (Z10197113V4APZMK66CXS)",
+            "domain api.mobile.onbusiness.in in hosted zone mobile.onbusiness.in (Z10186111GMKA8FBDSBOM)",
         ),
-        ("onbusiness.in.,false", 2, "expected public zone gem.onbusiness.in"),
-        ("gem.onbusiness.in.,true", 2, "expected public zone gem.onbusiness.in"),
+        ("onbusiness.in.,false", 2, "expected public zone mobile.onbusiness.in"),
+        ("mobile.onbusiness.in.,true", 2, "expected public zone mobile.onbusiness.in"),
     ],
 )
 def test_domain_defaults_and_read_only_zone_check(
@@ -216,6 +216,6 @@ esac
     assert proc.returncode == code, proc.stderr
     assert expected in proc.stderr
     log = calls.read_text()
-    assert "route53 get-hosted-zone --id Z10197113V4APZMK66CXS" in log
+    assert "route53 get-hosted-zone --id Z10186111GMKA8FBDSBOM" in log
     assert "cdk deploy" not in log
     assert ("cdk diff" in log) == (code == 1)
