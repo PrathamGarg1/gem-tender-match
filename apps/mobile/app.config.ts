@@ -31,7 +31,7 @@ const release = APP_ENV !== 'development';
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name:
-    APP_ENV === 'production' ? 'OnBusiness Tender Match' : `OnBusiness Tender Match (${APP_ENV})`,
+    APP_ENV === 'production' ? 'OnBusiness Tenders' : `OnBusiness Tenders (${APP_ENV})`,
   slug: 'onbusiness-gem-tender-match',
   owner: process.env.EAS_OWNER || undefined,
   version: VERSION,

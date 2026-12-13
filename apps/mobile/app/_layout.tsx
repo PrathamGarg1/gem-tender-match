@@ -20,7 +20,7 @@ function RootStack() {
           headerBackButtonDisplayMode: 'minimal',
         }}
       >
-        <Stack.Screen name="index" options={{ title: 'OnBusiness Tender Match' }} />
+        <Stack.Screen name="index" options={{ title: 'OnBusiness Tenders' }} />
         <Stack.Screen name="results" options={{ title: 'Matching tenders' }} />
         <Stack.Screen
           name="preferences"
