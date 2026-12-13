@@ -1,3 +1,33 @@
-# New repo
+# OnBusiness GeM Tender Match
 
-This repo was created by a Cursor cloud agent.
+Mobile app, admin dashboard, backend, worker and AWS infrastructure that help Indian GeM sellers find suitable open tenders. A seller types what they supply; the backend returns the 50 best title/category matches immediately, deep-reads the first ten tender documents (main PDF plus buyer attachments, with Tesseract OCR for scans), applies exact labelled rules for EMD, ePBG and Startup/MSE relaxation, and ranks the results against preferences that stay on the phone.
+
+Not affiliated with GeM or the Government of India.
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `apps/mobile` | Expo React Native app (Android and iOS) |
+| `apps/admin` | Cognito-protected React/Vite admin dashboard |
+| `services/backend` | FastAPI API plus durable worker (Python 3.12) |
+| `packages/api-client` | TypeScript client generated from the backend OpenAPI document |
+| `packages/shared-types` | Mobile/admin-safe types and helpers |
+| `packages/design-tokens` | Semantic colours, spacing, motion and typography |
+| `infra/cdk` | AWS CDK v2 (TypeScript) for ap-south-1 |
+| `scripts/` | Local, deployment and smoke-test scripts |
+| `tests/` | Integration and end-to-end tests with a local fake GeM server |
+| `docs/` | Architecture, API, operations, privacy and deployment guides |
+
+## Local quick start
+
+Requirements: Node 22 with pnpm 10, Python 3.12 with [uv](https://docs.astral.sh/uv/), Tesseract with `eng` and `hin` language data.
+
+```bash
+make install           # pnpm install + uv sync (frozen lockfiles)
+make fetch-model       # pinned bge-small-en-v1.5 artifact, checksum verified
+make test              # backend + TypeScript tests
+make openapi           # regenerate openapi.json and the TypeScript client
+```
+
+See `docs/operations.md` for running the API against the local fake GeM server and `docs/implementation-status.md` for build progress.

@@ -1,0 +1,354 @@
+"""Label-aware rules over the main GeM bid document.
+
+Values are taken only from the text next to a known English label (bilingual
+Hindi prefixes are ignored). A missing label yields ``absent`` with a null
+value; rules never guess and the model never overwrites them. Partial
+relaxations stay partial.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from app.ai.evidence import EvidenceLine
+
+Normalized = str | int | float | bool | None
+Parser = Callable[[str], tuple[Normalized, str | None]]
+
+LOOKAHEAD_LINES = 3
+SECTION_WINDOW = 12
+
+
+def _num(text: str) -> float | None:
+    match = re.search(r"(\d[\d,]*(?:\.\d+)?)", text)
+    if not match:
+        return None
+    try:
+        return float(match.group(1).replace(",", ""))
+    except ValueError:
+        return None
+
+
+def _int_or_float(value: float) -> int | float:
+    return int(value) if value.is_integer() else value
+
+
+def parse_yes_no(text: str) -> tuple[Normalized, str | None]:
+    t = text.strip().lower()
+    if re.match(r"^(yes|हाँ|हां)\b", t):
+        return True, None
+    if re.match(r"^(no|नहीं)\b", t):
+        return False, None
+    return None, None
+
+
+def parse_rupees(text: str) -> tuple[Normalized, str | None]:
+    value = _num(text)
+    return (round(value) if value is not None else None), "INR"
+
+
+def parse_percent(text: str) -> tuple[Normalized, str | None]:
+    value = _num(text)
+    return (_int_or_float(value) if value is not None else None), "%"
+
+
+def parse_months(text: str) -> tuple[Normalized, str | None]:
+    value = _num(text)
+    return (_int_or_float(value) if value is not None else None), "months"
+
+
+def parse_years(text: str) -> tuple[Normalized, str | None]:
+    value = _num(text)
+    return (_int_or_float(value) if value is not None else None), "years"
+
+
+def parse_days(text: str) -> tuple[Normalized, str | None]:
+    value = _num(text)
+    return (_int_or_float(value) if value is not None else None), "days"
+
+
+def parse_quantity(text: str) -> tuple[Normalized, str | None]:
+    value = _num(text)
+    return (_int_or_float(value) if value is not None else None), None
+
+
+def parse_lakh(text: str) -> tuple[Normalized, str | None]:
+    """Turnover in whole lakh: '25 Lakh (s)' -> 25, '1.5 Crore' -> 150, '5000000' rupees -> 50."""
+    value = _num(text)
+    if value is None:
+        return None, "lakh"
+    t = text.lower()
+    if "crore" in t or re.search(r"\bcr\b", t):
+        value *= 100
+    elif "lakh" not in t and "lac" not in t and value >= 100_000:
+        value /= 100_000
+    return _int_or_float(round(value, 2)), "lakh"
+
+
+def parse_relaxation(text: str) -> tuple[Normalized, str | None]:
+    """'Yes | Complete' -> complete, 'Yes | Partial' -> partial, 'No' -> none, bare 'Yes' -> yes."""
+    t = text.lower()
+    if re.match(r"^\s*(no|नहीं)\b", t):
+        return "none", None
+    if "partial" in t or "आंशिक" in t:
+        return "partial", None
+    if "complete" in t or "full" in t or "पूर्ण" in t:
+        return "complete", None
+    if re.match(r"^\s*(yes|हाँ|हां)\b", t):
+        return "yes", None
+    return None, None
+
+
+def parse_text(text: str) -> tuple[Normalized, str | None]:
+    return text.strip() or None, None
+
+
+@dataclass(frozen=True)
+class Rule:
+    key: str
+    label: str
+    pattern: re.Pattern[str]
+    parser: Parser
+    section: re.Pattern[str] | None = None
+    multiline: bool = False
+
+
+def _p(text: str) -> re.Pattern[str]:
+    return re.compile(text, re.IGNORECASE)
+
+
+_EMD_SECTION = _p(r"\bEMD\s+Detail\b")
+_EPBG_SECTION = _p(r"\bePBG\s+Detail\b")
+_REQUIRED = _p(r"(?:^|/|\s)Required\b(?!\s+from)")
+_NOT_AND_TURNOVER = r"(?!\s*and\s+Turnover)"
+
+RULES: list[Rule] = [
+    Rule("emd_required", "EMD required", _REQUIRED, parse_yes_no, section=_EMD_SECTION),
+    Rule("emd_amount", "EMD amount", _p(r"\bEMD\s+Amount\b"), parse_rupees),
+    Rule("epbg_required", "ePBG required", _REQUIRED, parse_yes_no, section=_EPBG_SECTION),
+    Rule("epbg_percentage", "ePBG percentage", _p(r"\bePBG\s+Percentage\s*\(\s*%\s*\)"), parse_percent),
+    Rule("epbg_duration_months", "ePBG duration", _p(r"\bDuration\s+of\s+ePBG\s+required"), parse_months),
+    Rule(
+        "startup_relaxation",
+        "Startup relaxation (experience and turnover)",
+        _p(r"\bStartup\s+Relaxation\s+for\s+Years\s+Of\s+Experience\s+and\s+Turnover"),
+        parse_relaxation,
+    ),
+    Rule(
+        "startup_relaxation_turnover",
+        "Startup relaxation for turnover",
+        _p(r"\bStartup\s+Relaxation\s+for\s+Turnover"),
+        parse_relaxation,
+    ),
+    Rule(
+        "startup_relaxation_experience",
+        "Startup relaxation for experience",
+        _p(r"\bStartup\s+Relaxation\s+for\s+Years\s+Of\s+Experience\b" + _NOT_AND_TURNOVER),
+        parse_relaxation,
+    ),
+    Rule(
+        "mse_relaxation",
+        "MSE relaxation (experience and turnover)",
+        _p(r"\bMSE\s+Relaxation\s+for\s+Years\s+Of\s+Experience\s+and\s+Turnover"),
+        parse_relaxation,
+    ),
+    Rule(
+        "mse_relaxation_turnover",
+        "MSE relaxation for turnover",
+        _p(r"\bMSE\s+Relaxation\s+for\s+Turnover"),
+        parse_relaxation,
+    ),
+    Rule(
+        "mse_relaxation_experience",
+        "MSE relaxation for experience",
+        _p(r"\bMSE\s+Relaxation\s+for\s+Years\s+Of\s+Experience\b" + _NOT_AND_TURNOVER),
+        parse_relaxation,
+    ),
+    Rule(
+        "min_turnover_lakh",
+        "Minimum average annual turnover of the bidder",
+        _p(r"\bMinimum\s+Average\s+Annual\s+Turnover\s+of\s+the\s+bidder"),
+        parse_lakh,
+    ),
+    Rule(
+        "oem_turnover_lakh",
+        "OEM average turnover",
+        _p(r"\bOEM\s+Average\s+(?:Annual\s+)?Turnover"),
+        parse_lakh,
+    ),
+    Rule(
+        "experience_years",
+        "Years of past experience required",
+        _p(r"\bYears\s+of\s+Past\s+Experience\s+Required"),
+        parse_years,
+    ),
+    Rule("past_performance_percent", "Past performance", _p(r"^\s*Past\s+Performance\b"), parse_percent),
+    Rule("total_quantity", "Total quantity", _p(r"\bTotal\s+Quantity\b"), parse_quantity),
+    Rule("item_category", "Item category", _p(r"\bItem\s+Category\b"), parse_text, multiline=True),
+    Rule("ministry", "Ministry/State", _p(r"\bMinistry\s*/\s*State\s+Name\b"), parse_text),
+    Rule("department", "Department", _p(r"\bDepartment\s+Name\b"), parse_text),
+    Rule("organisation", "Organisation", _p(r"\bOrgani[sz]ation\s+Name\b"), parse_text),
+    Rule(
+        "documents_required",
+        "Documents required from seller",
+        _p(r"\bDocument\s+required\s+from\s+seller\b"),
+        parse_text,
+        multiline=True,
+    ),
+    Rule("bid_end", "Bid end date/time", _p(r"\bBid\s+End\s+Date\s*/\s*Time\b"), parse_text),
+    Rule("bid_opening", "Bid opening date/time", _p(r"\bBid\s+Opening\s+Date\s*/\s*Time\b"), parse_text),
+    Rule("bid_validity_days", "Bid offer validity", _p(r"\bBid\s+Offer\s+Validity\b"), parse_days),
+    Rule(
+        "delivery_days",
+        "Delivery period",
+        _p(r"\bDelivery\s+(?:Period|Days|Time)\b(?:\s*\(\s*(?:in\s+)?days\s*\))?"),
+        parse_days,
+    ),
+    Rule("evaluation_method", "Evaluation method", _p(r"\bEvaluation\s+Method\b"), parse_text),
+]
+
+# Any known label; used to stop value lookahead at the next field.
+_ANY_LABEL = re.compile(
+    "|".join(r.pattern.pattern for r in RULES)
+    + r"|\bAdvisory\s+Bank\b|\bEMD\s+Detail\b|\bePBG\s+Detail\b|\bBid\s+Details\b|\bBid\s+Number\b"
+    + r"|\bDated\b|\bBid\s+to\s+RA\b|\bType\s+of\s+Bid\b|\bConsignee",
+    re.IGNORECASE,
+)
+_TRAILING_QUALIFIER = re.compile(r"^\s*(?:\([^)]{0,40}\))?\s*[:.\-–]*\s*")
+
+
+def _remainder(text: str, end: int) -> str:
+    rest = text[end:]
+    rest = _TRAILING_QUALIFIER.sub("", rest, count=1)
+    return rest.strip(" :|-")
+
+
+@dataclass
+class Match:
+    value: str
+    normalized: Normalized
+    unit: str | None
+    evidence_ids: list[str]
+
+
+def _match_at(rule: Rule, lines: list[EvidenceLine], i: int) -> Match | None:
+    """Try the label at line i, also allowing it to wrap onto line i+1."""
+    text = lines[i].text
+    m = rule.pattern.search(text)
+    consumed = i
+    if m is None and i + 1 < len(lines):
+        joined = f"{text} {lines[i + 1].text}"
+        m2 = rule.pattern.search(joined)
+        if m2 is None or m2.start() >= len(text) or m2.end() <= len(text) + 1:
+            return None
+        consumed = i + 1
+        rest = _remainder(lines[i + 1].text, m2.end() - len(text) - 1)
+    elif m is None:
+        return None
+    else:
+        rest = _remainder(text, m.end())
+
+    ids = [lines[k].evidence_id for k in range(i, consumed + 1)]
+    value_parts: list[str] = []
+    inline_ok = bool(rest) and not _ANY_LABEL.search(rest)
+    if inline_ok and rule.parser is not parse_text and rule.parser(rest)[0] is None:
+        inline_ok = False
+    if inline_ok:
+        value_parts.append(rest)
+    else:
+        for k in range(consumed + 1, min(consumed + 1 + LOOKAHEAD_LINES, len(lines))):
+            candidate = lines[k].text.strip()
+            if _ANY_LABEL.search(candidate):
+                break
+            value_parts.append(candidate)
+            ids.append(lines[k].evidence_id)
+            if not rule.multiline:
+                break
+    value = " ".join(value_parts).strip()
+    if not value:
+        return None
+    normalized, unit = rule.parser(value)
+    if normalized is None and rule.parser is not parse_text:
+        return None
+    return Match(value=value[:500], normalized=normalized, unit=unit, evidence_ids=ids)
+
+
+def _matches(rule: Rule, lines: list[EvidenceLine]) -> list[Match]:
+    found: list[Match] = []
+    if rule.section is not None:
+        for s, line in enumerate(lines):
+            if not rule.section.search(line.text):
+                continue
+            for i in range(s + 1, min(s + 1 + SECTION_WINDOW, len(lines))):
+                match = _match_at(rule, lines, i)
+                if match is not None:
+                    match.evidence_ids.insert(0, line.evidence_id)
+                    found.append(match)
+                    break
+        return found
+    i = 0
+    while i < len(lines):
+        match = _match_at(rule, lines, i)
+        if match is not None:
+            found.append(match)
+            i += len(match.evidence_ids)
+        else:
+            i += 1
+    return found
+
+
+def extract_rules(main_lines: list[EvidenceLine]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Return (requirements, conflicts) as LabelledRequirement and ConflictWarning dicts."""
+    requirements: list[dict[str, Any]] = []
+    conflicts: list[dict[str, Any]] = []
+    for rule in RULES:
+        matches = _matches(rule, main_lines)
+        if not matches:
+            requirements.append(
+                {
+                    "key": rule.key,
+                    "label": rule.label,
+                    "value": None,
+                    "normalized": None,
+                    "unit": None,
+                    "status": "absent",
+                    "evidence_ids": [],
+                }
+            )
+            continue
+        distinct = {repr(m.normalized) for m in matches}
+        first = matches[0]
+        status = "found" if len(distinct) == 1 else "conflict"
+        evidence_ids = (
+            first.evidence_ids if status == "found" else [e for m in matches for e in m.evidence_ids]
+        )
+        requirements.append(
+            {
+                "key": rule.key,
+                "label": rule.label,
+                "value": first.value,
+                "normalized": first.normalized if status == "found" else None,
+                "unit": first.unit,
+                "status": status,
+                "evidence_ids": evidence_ids,
+            }
+        )
+        if status == "conflict":
+            conflicts.append(
+                {
+                    "field": rule.key,
+                    "values": list(dict.fromkeys(m.value for m in matches)),
+                    "evidence_ids": evidence_ids,
+                }
+            )
+    return requirements, conflicts
+
+
+RULE_FIELD_WORDS = re.compile(
+    r"\b(EMD|earnest money|ePBG|performance (?:bank )?guarantee|PBG|MSE|MSME|start-?up|turnover|"
+    r"years? of (?:past )?experience|past experience|ministry)\b",
+    re.IGNORECASE,
+)

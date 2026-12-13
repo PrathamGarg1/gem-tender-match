@@ -1,0 +1,165 @@
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from fakes.documents import gem_bid_document_lines
+
+from app.ai.evidence import build_evidence
+from app.documents.model import SourceDocument, SourceLine
+from app.rules.labels import extract_rules
+
+BID = "GEM/2026/B/7000001"
+
+
+def rules_for(lines: list[str]) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
+    doc = SourceDocument(
+        "f0",
+        "main",
+        0,
+        "https://bidplus.gem.gov.in/showbidDocument/1",
+        None,
+        "pdf",
+        "extracted",
+        [SourceLine(text=t, page=1) for t in lines],
+    )
+    evidence = build_evidence([doc])
+    requirements, conflicts = extract_rules(evidence.for_source(0))
+    return {r["key"]: r for r in requirements}, conflicts
+
+
+def test_standard_bilingual_document() -> None:
+    rules, conflicts = rules_for(gem_bid_document_lines(BID))
+    assert conflicts == []
+    expect = {
+        "emd_required": True,
+        "emd_amount": 50000,
+        "epbg_required": True,
+        "epbg_percentage": 5,
+        "epbg_duration_months": 14,
+        "mse_relaxation": "complete",
+        "startup_relaxation": "none",
+        "min_turnover_lakh": 25,
+        "experience_years": 3,
+        "past_performance_percent": 30,
+        "total_quantity": 2,
+        "item_category": "Reverse Osmosis Plant (Q2)",
+        "ministry": "Ministry Of Jal Shakti",
+        "department": "Department Of Water Resources",
+        "organisation": "Central Water Commission",
+        "bid_validity_days": 90,
+        "evaluation_method": "Total value wise evaluation",
+        "bid_end": "22-12-2026 15:00:00",
+        "bid_opening": "22-12-2026 15:30:00",
+    }
+    for key, value in expect.items():
+        assert rules[key]["status"] == "found", key
+        assert rules[key]["normalized"] == value, key
+        assert rules[key]["evidence_ids"], key
+    assert rules["emd_amount"]["unit"] == "INR"
+    assert "Experience Criteria" in rules["documents_required"]["value"]
+    assert rules["oem_turnover_lakh"]["status"] == "absent"
+    assert rules["oem_turnover_lakh"]["value"] is None and rules["oem_turnover_lakh"]["evidence_ids"] == []
+    assert rules["delivery_days"]["status"] == "absent"
+
+
+def test_emd_and_epbg_required_are_section_scoped() -> None:
+    rules, _ = rules_for(gem_bid_document_lines(BID, emd_required=False, epbg_required=True, emd_amount="0"))
+    assert rules["emd_required"]["normalized"] is False
+    assert rules["epbg_required"]["normalized"] is True
+    rules, _ = rules_for(gem_bid_document_lines(BID, emd_required=True, epbg_required=False))
+    assert rules["emd_required"]["normalized"] is True
+    assert rules["epbg_required"]["normalized"] is False
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("Yes | Complete", "complete"),
+        ("Yes | Partial", "partial"),
+        ("Yes", "yes"),
+        ("No", "none"),
+    ],
+)
+def test_relaxation_values_preserve_partial(value: str, expected: str) -> None:
+    rules, _ = rules_for(gem_bid_document_lines(BID, mse_relaxation=value, startup_relaxation=value))
+    assert rules["mse_relaxation"]["normalized"] == expected
+    assert rules["startup_relaxation"]["normalized"] == expected
+    assert rules["mse_relaxation"]["value"] == value
+
+
+def test_separate_relaxation_variants() -> None:
+    rules, _ = rules_for(
+        [
+            "MSE Relaxation for Years Of Experience",
+            "Yes | Partial",
+            "MSE Relaxation for Turnover",
+            "No",
+            "Startup Relaxation for Years Of Experience",
+            "No",
+            "Startup Relaxation for Turnover",
+            "Yes | Complete",
+        ]
+    )
+    assert rules["mse_relaxation_experience"]["normalized"] == "partial"
+    assert rules["mse_relaxation_turnover"]["normalized"] == "none"
+    assert rules["startup_relaxation_experience"]["normalized"] == "none"
+    assert rules["startup_relaxation_turnover"]["normalized"] == "complete"
+    assert rules["mse_relaxation"]["status"] == "absent"
+
+
+def test_flattened_label_and_value_on_one_line() -> None:
+    rules, _ = rules_for(
+        [
+            "ईएमडी राशि/EMD Amount: 1,25,000",
+            "ePBG Percentage(%) 3.00",
+            "Minimum Average Annual Turnover of the bidder (For 3 Years) 1.5 Crore",
+            "OEM Average Turnover (Last 3 Years) 500 Lakh (s)",
+            "Delivery Period (in days) 45",
+        ]
+    )
+    assert rules["emd_amount"]["normalized"] == 125000
+    assert rules["epbg_percentage"]["normalized"] == 3
+    assert rules["min_turnover_lakh"]["normalized"] == 150
+    assert rules["oem_turnover_lakh"]["normalized"] == 500
+    assert rules["delivery_days"]["normalized"] == 45
+
+
+def test_label_wrapped_across_lines_and_footer_tokens() -> None:
+    rules, _ = rules_for(
+        [
+            "बिडर का न्यूनतम औसत वार्षिक टर्नओवर (3 वर्षों का)/Minimum Average Annual",
+            "Turnover of the bidder (For 3 Years)",
+            "3 / 8",
+            "40 Lakh (s)",
+            "Years of Past Experience Required for same/similar product 2 / 8",
+            "5 Year (s)",
+        ]
+    )
+    assert rules["min_turnover_lakh"]["normalized"] == 40
+    assert len(rules["min_turnover_lakh"]["evidence_ids"]) == 3
+    assert rules["experience_years"]["normalized"] == 5
+
+
+def test_absent_labels_never_guess() -> None:
+    rules, _ = rules_for(["Supply of RO plant 500 LPH", "EMD will be as per norms", "Quantity 2"])
+    assert rules["emd_amount"]["status"] == "absent"
+    assert rules["emd_required"]["status"] == "absent"
+    assert rules["total_quantity"]["status"] == "absent"
+    # A label followed directly by another label has no value.
+    rules, _ = rules_for(["EMD Amount", "ePBG Percentage(%)", "5"])
+    assert rules["emd_amount"]["status"] == "absent"
+    assert rules["epbg_percentage"]["normalized"] == 5
+
+
+def test_conflicting_labelled_values() -> None:
+    rules, conflicts = rules_for(["Total Quantity", "2", "Some text", "Total Quantity", "4"])
+    assert rules["total_quantity"]["status"] == "conflict"
+    assert rules["total_quantity"]["normalized"] is None
+    assert conflicts == [
+        {
+            "field": "total_quantity",
+            "values": ["2", "4"],
+            "evidence_ids": rules["total_quantity"]["evidence_ids"],
+        }
+    ]

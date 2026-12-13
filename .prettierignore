@@ -1,0 +1,10 @@
+pnpm-lock.yaml
+**/node_modules
+**/dist
+**/cdk.out
+**/.expo
+services/
+packages/api-client/openapi.json
+packages/api-client/src/schema.d.ts
+infra/cdk/cdk.context.json
+*.md

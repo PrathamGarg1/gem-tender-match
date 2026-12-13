@@ -1,0 +1,287 @@
+"""HTTP access to GeM hosts.
+
+Every request goes through the per-host limiter and circuit breaker, validates
+every URL and redirect target against the SSRF policy, streams with a hard byte
+limit and rejects HTML/bot pages even when the status is 200.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import random
+from dataclasses import dataclass, field
+from urllib.parse import urljoin, urlsplit
+
+import httpx
+
+from app.config.settings import Settings
+from app.documents.urls import UnsafeUrlError, UrlPolicy, system_resolver
+from app.gem.limiter import CircuitOpenError, LimiterRegistry, Priority
+
+log = logging.getLogger(__name__)
+
+RETRYABLE_STATUS = {429, 500, 502, 503, 504}
+BOT_MARKERS = (
+    "captcha",
+    "access denied",
+    "are you a robot",
+    "unusual traffic",
+    "request unsuccessful",
+    "the requested url was rejected",
+    "please enable javascript",
+    "checking your browser",
+    "cf-browser-verification",
+    "challenge-platform",
+    "incapsula",
+    "bot detection",
+    "security check",
+)
+LOGIN_MARKERS = ("login", "sign in", "signin", "session expired")
+
+
+class FetchError(Exception):
+    def __init__(self, code: str, *, retryable: bool, status: int | None = None) -> None:
+        super().__init__(code)
+        self.code = code
+        self.retryable = retryable
+        self.status = status
+
+
+class BotPageError(FetchError):
+    def __init__(self, family: str) -> None:
+        super().__init__("bot_page", retryable=True)
+        self.family = family
+
+
+@dataclass
+class FetchResult:
+    url: str
+    status: int
+    content_type: str
+    body: bytes
+    etag: str | None = None
+    last_modified: str | None = None
+    location: str | None = None
+    content_disposition: str | None = None
+    redirects: list[str] = field(default_factory=list)
+
+
+def looks_like_html(content_type: str, body: bytes) -> bool:
+    head = body[:2048].lstrip().lower()
+    return (
+        "html" in content_type.lower()
+        or head.startswith(b"<!doctype html")
+        or head.startswith(b"<html")
+        or b"<html" in head[:512]
+    )
+
+
+def is_bot_page(content_type: str, body: bytes) -> bool:
+    if body.lstrip()[:5] == b"%PDF-" or body[:2] == b"PK":
+        return False
+    if not looks_like_html(content_type, body) and b"captcha" not in body[:4096].lower():
+        return False
+    text = body[:16384].decode("utf-8", errors="ignore").lower()
+    return any(marker in text for marker in BOT_MARKERS)
+
+
+def is_login_page(content_type: str, body: bytes) -> bool:
+    if not looks_like_html(content_type, body):
+        return False
+    text = body[:16384].decode("utf-8", errors="ignore").lower()
+    return "<form" in text and any(m in text for m in LOGIN_MARKERS) and "password" in text
+
+
+class GemHttp:
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+        policy: UrlPolicy | None = None,
+        limiters: LimiterRegistry | None = None,
+        inline_retry_delays: tuple[float, ...] = (1.0, 4.0),
+    ) -> None:
+        self.settings = settings
+        extra = frozenset(
+            h.strip().lower() for h in settings.gem_extra_approved_hosts.split(",") if h.strip()
+        )
+        self.policy = policy or UrlPolicy(
+            extra_hosts=extra,
+            allow_insecure_test_hosts=settings.gem_allow_insecure_test_hosts,
+            resolver=None if settings.gem_allow_insecure_test_hosts else system_resolver,
+        )
+        self.limiters = limiters or LimiterRegistry(
+            bidplus_rps=settings.gem_bidplus_rps,
+            host_rps=settings.gem_host_rps,
+            in_flight={
+                "bidplus.gem.gov.in": settings.gem_bidplus_max_in_flight,
+                "fulfilment.gem.gov.in": settings.gem_fulfilment_max_in_flight,
+                "mkp.gem.gov.in": settings.gem_mkp_max_in_flight,
+                "other": settings.gem_other_max_in_flight,
+            },
+            cooldown_s=settings.gem_circuit_cooldown_s,
+        )
+        self._transport = transport
+        self._client: httpx.AsyncClient | None = None
+        self.inline_retry_delays = inline_retry_delays
+
+    def client(self) -> httpx.AsyncClient:
+        if self._client is None:
+            self._client = httpx.AsyncClient(
+                transport=self._transport,
+                follow_redirects=False,
+                timeout=httpx.Timeout(
+                    self.settings.gem_read_timeout_s, connect=self.settings.gem_connect_timeout_s
+                ),
+                headers={"User-Agent": self.settings.gem_user_agent},
+            )
+        return self._client
+
+    async def aclose(self) -> None:
+        if self._client is not None:
+            await self._client.aclose()
+            self._client = None
+
+    async def fetch(
+        self,
+        url: str,
+        *,
+        method: str = "GET",
+        headers: dict[str, str] | None = None,
+        data: dict[str, str] | None = None,
+        priority: Priority = Priority.INTERACTIVE,
+        max_bytes: int | None = None,
+        allow_html: bool = False,
+    ) -> FetchResult:
+        """Fetch with short inline retries for transient errors. Long retries are job-level."""
+        attempt = 0
+        while True:
+            try:
+                return await self._fetch_once(
+                    url,
+                    method=method,
+                    headers=headers or {},
+                    data=data,
+                    priority=priority,
+                    max_bytes=max_bytes or self.settings.gem_max_file_bytes,
+                    allow_html=allow_html,
+                )
+            except FetchError as exc:
+                if (
+                    not exc.retryable
+                    or isinstance(exc, BotPageError)
+                    or attempt >= len(self.inline_retry_delays)
+                ):
+                    raise
+                delay = self.inline_retry_delays[attempt] * (0.5 + random.random())  # noqa: S311 - jitter only
+                attempt += 1
+                await asyncio.sleep(delay)
+
+    async def _fetch_once(
+        self,
+        url: str,
+        *,
+        method: str,
+        headers: dict[str, str],
+        data: dict[str, str] | None,
+        priority: Priority,
+        max_bytes: int,
+        allow_html: bool,
+    ) -> FetchResult:
+        try:
+            current = self.policy.validate(url)
+        except UnsafeUrlError as exc:
+            raise FetchError(exc.code, retryable=False) from exc
+        redirects: list[str] = []
+        for _ in range(self.settings.gem_max_redirects + 1):
+            host = urlsplit(current).hostname or ""
+            limiter = self.limiters.for_host(host)
+            try:
+                async with limiter.slot(priority):
+                    result = await self._single(current, method, headers, data, max_bytes)
+            except CircuitOpenError as exc:
+                raise FetchError("circuit_open", retryable=True) from exc
+            except httpx.TimeoutException as exc:
+                limiter.breaker.record_failure()
+                raise FetchError("timeout", retryable=True) from exc
+            except httpx.TransportError as exc:
+                limiter.breaker.record_failure()
+                raise FetchError("network_error", retryable=True) from exc
+
+            if result.status in (301, 302, 303, 307, 308):
+                location = result.location
+                if not location:
+                    raise FetchError("redirect_without_location", retryable=False)
+                try:
+                    current = self.policy.validate(urljoin(current, location))
+                except UnsafeUrlError as exc:
+                    raise FetchError("redirect_" + exc.code, retryable=False) from exc
+                redirects.append(current)
+                if result.status == 303:
+                    method, data = "GET", None
+                continue
+
+            if result.status == 304 and ("If-None-Match" in headers or "If-Modified-Since" in headers):
+                limiter.breaker.record_success()
+                result.url = current
+                return result
+            if result.status in RETRYABLE_STATUS:
+                limiter.breaker.record_failure()
+                raise FetchError(f"http_{result.status}", retryable=True, status=result.status)
+            if result.status >= 400:
+                limiter.breaker.record_success()
+                raise FetchError(f"http_{result.status}", retryable=False, status=result.status)
+            if is_bot_page(result.content_type, result.body):
+                limiter.breaker.trip_bot_page()
+                log.warning("bot page detected; circuit opened", extra={"host_family": limiter.family})
+                raise BotPageError(limiter.family)
+            if is_login_page(result.content_type, result.body):
+                raise FetchError("login_page", retryable=False)
+            if not allow_html and looks_like_html(result.content_type, result.body):
+                raise FetchError("html_response", retryable=False)
+            if not result.body:
+                raise FetchError("empty_response", retryable=False)
+            limiter.breaker.record_success()
+            result.redirects = redirects
+            result.url = current
+            return result
+        raise FetchError("too_many_redirects", retryable=False)
+
+    async def _single(
+        self,
+        url: str,
+        method: str,
+        headers: dict[str, str],
+        data: dict[str, str] | None,
+        max_bytes: int,
+    ) -> FetchResult:
+        request = self.client().build_request(method, url, headers=headers, data=data)
+        response = await self.client().send(request, stream=True)
+        try:
+            if response.is_redirect:
+                return FetchResult(
+                    url, response.status_code, "", b"", location=response.headers.get("location")
+                )
+            declared = response.headers.get("content-length")
+            if declared and declared.isdigit() and int(declared) > max_bytes:
+                raise FetchError("file_too_large", retryable=False)
+            chunks: list[bytes] = []
+            total = 0
+            async for chunk in response.aiter_bytes():
+                total += len(chunk)
+                if total > max_bytes:
+                    raise FetchError("file_too_large", retryable=False)
+                chunks.append(chunk)
+            return FetchResult(
+                url=url,
+                status=response.status_code,
+                content_type=response.headers.get("content-type", ""),
+                body=b"".join(chunks),
+                etag=response.headers.get("etag"),
+                last_modified=response.headers.get("last-modified"),
+                content_disposition=response.headers.get("content-disposition"),
+            )
+        finally:
+            await response.aclose()
