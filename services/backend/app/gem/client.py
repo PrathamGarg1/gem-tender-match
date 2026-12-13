@@ -3,7 +3,8 @@
 A list session mirrors the browser: GET /all-bids sets the session cookies (kept in the
 shared GemHttp cookie jar) and exposes the CSRF token that the POST to /all-bids-data
 must echo. The token is reused for LIST_SESSION_MAX_AGE_S (the cookie lives 1200 s) and
-refreshed once when GeM rejects a request.
+refreshed once when GeM rejects a request. Concurrent fetchers share the session: when a
+token is rejected, only the first fetcher to notice opens a new session and the rest reuse it.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from app.gem.http import FetchError, GemHttp, ListSession
-from app.gem.limiter import Priority
+from app.gem.limiter import LIST_LANE, Priority
 from app.gem.listing import (
     ListPage,
     ListSort,
@@ -48,12 +49,12 @@ class GemListClient:
         self.host = urlsplit(self.base_url).hostname or ""
         self.clock = clock
 
-    async def _session_token(self, priority: Priority, *, force: bool = False) -> str:
+    async def _session_token(self, priority: Priority, *, rejected: str | None = None) -> str:
         async with self.http.list_session_lock:
             current = self.http.list_session
             if (
                 current is not None
-                and not force
+                and current.token != rejected
                 and self.clock() - current.fetched_at < LIST_SESSION_MAX_AGE_S
             ):
                 return current.token
@@ -106,6 +107,7 @@ class GemListClient:
             priority=priority,
             max_bytes=LIST_MAX_BYTES,
             expect_json=True,
+            lane=LIST_LANE,
         )
         try:
             body = json.loads(result.body)
@@ -121,7 +123,7 @@ class GemListClient:
             if exc.code not in SESSION_RETRY_CODES:
                 raise
             log.info("GeM rejected the list session; refreshing once", extra={"error_code": exc.code})
-        token = await self._session_token(priority, force=True)
+        token = await self._session_token(priority, rejected=token)
         return await self._send(payload, token, priority)
 
     async def page(

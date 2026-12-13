@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -68,12 +69,13 @@ def _worker_init(model_dir: str, model_name: str) -> None:
 
 def _worker_embed(texts: list[str]) -> bytes:
     assert _worker_model is not None
-    vectors = np.array(list(_worker_model.embed(texts, batch_size=64)), dtype=np.float32)
+    # One ONNX run per call: the caller already sized the chunk.
+    vectors = np.array(list(_worker_model.embed(texts, batch_size=len(texts))), dtype=np.float32)
     return normalize_rows(vectors).tobytes()
 
 
 class FastEmbedEmbedder:
-    def __init__(self, model_dir: Path, model_name: str, workers: int = 2) -> None:
+    def __init__(self, model_dir: Path, model_name: str, workers: int = 4, batch_size: int = 64) -> None:
         manifest = verify_artifact(model_dir)
         from fastembed import TextEmbedding
 
@@ -83,6 +85,7 @@ class FastEmbedEmbedder:
         self._dir = model_dir
         self._name = model_name
         self._workers = workers
+        self._batch_size = batch_size
         self._query_model = TextEmbedding(
             model_name, specific_model_path=str(model_dir), local_files_only=True, threads=1
         )
@@ -100,7 +103,8 @@ class FastEmbedEmbedder:
     def embed_documents(self, texts: Sequence[str]) -> Matrix:
         if not texts:
             return np.zeros((0, self.dimensions), dtype=np.float32)
-        chunk = 256
+        # One batch per task keeps every worker busy, including for small inputs.
+        chunk = max(1, min(self._batch_size, math.ceil(len(texts) / self._workers)))
         chunks = [list(texts[i : i + chunk]) for i in range(0, len(texts), chunk)]
         results = list(self._get_pool().map(_worker_embed, chunks))
         return np.frombuffer(b"".join(results), dtype=np.float32).reshape(len(texts), self.dimensions)

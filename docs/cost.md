@@ -12,7 +12,7 @@ public IPv4 addresses each cost about as much again.
 
 | Item                       | Basis                                                                                | USD / month |
 | -------------------------- | ------------------------------------------------------------------------------------ | ----------: |
-| EC2 t4g.medium             | $0.0224 per hour                                                                     |       16.35 |
+| EC2 t4g.medium             | $0.0224 per hour (development; production runs c7g.xlarge, price not yet looked up) |       16.35 |
 | T4g surplus CPU credits    | $0.04 per vCPU-hour; alarmed at any charge                                           |   0 planned |
 | EBS gp3, 20 + 30 GiB       | $0.0912 per GB-month; baseline 3,000 IOPS and 125 MB/s included                      |        4.56 |
 | Application Load Balancer  | $0.0239 per hour                                                                     |       17.45 |

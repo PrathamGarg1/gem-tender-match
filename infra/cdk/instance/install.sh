@@ -39,8 +39,21 @@ fi
 
 log "data volume $DATA_VOLUME_ID"
 by_id="/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${DATA_VOLUME_ID/-/}"
-for _ in $(seq 1 120); do
+imds_token="$(curl -fsS -X PUT http://169.254.169.254/latest/api/token \
+  -H 'X-aws-ec2-metadata-token-ttl-seconds: 300')"
+instance_id="$(curl -fsS -H "X-aws-ec2-metadata-token: $imds_token" \
+  http://169.254.169.254/latest/meta-data/instance-id)"
+# On a replacement the old instance holds the volume until CloudFormation terminates it at
+# the end of the stack update, so wait up to 45 minutes for it to become available.
+for _ in $(seq 1 540); do
   [ -e "$by_id" ] && break
+  state="$(aws ec2 describe-volumes --region "$AWS_REGION" --volume-ids "$DATA_VOLUME_ID" \
+    --query 'Volumes[0].State' --output text 2>/dev/null || echo unknown)"
+  if [ "$state" = "available" ]; then
+    log "attaching data volume to $instance_id"
+    aws ec2 attach-volume --region "$AWS_REGION" --volume-id "$DATA_VOLUME_ID" \
+      --instance-id "$instance_id" --device /dev/sdf >/dev/null || true
+  fi
   sleep 5
 done
 if [ ! -e "$by_id" ]; then

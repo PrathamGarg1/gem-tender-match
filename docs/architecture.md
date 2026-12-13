@@ -12,7 +12,7 @@ flowchart LR
   subgraph ap-south-1
     R53[Route 53 A alias] --> ALB[Public ALB<br/>HTTPS ACM cert]
     ALB -->|app port, ALB SG only| EC2
-    subgraph EC2[EC2 t4g.medium, AL2023 ARM64, Elastic IP]
+    subgraph EC2[EC2 c7g.xlarge, AL2023 ARM64, Elastic IP]
       API[FastAPI, 1 Uvicorn worker]
       W[Durable worker loop<br/>leases, retries, batches]
       P[Process pool max 2<br/>OCR + embeddings]

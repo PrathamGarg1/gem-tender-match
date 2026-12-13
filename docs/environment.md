@@ -44,6 +44,8 @@ embedding model directory is missing, or the fake-GeM switch is on.
 | `GEM_USER_AGENT` | desktop Chrome string | |
 | `GEM_BIDPLUS_RPS`, `GEM_HOST_RPS` | `2.0` | Requests per second per host family |
 | `GEM_BIDPLUS_MAX_IN_FLIGHT`, `GEM_FULFILMENT_MAX_IN_FLIGHT`, `GEM_MKP_MAX_IN_FLIGHT`, `GEM_OTHER_MAX_IN_FLIGHT` | `4`, `4`, `4`, `2` | Concurrent requests per host family |
+| `GEM_LIST_CONCURRENCY` | `20` (1 to 50) | Catalog list pages fetched at once, on a separate list lane that shares the bidplus circuit breaker. Any 429, 403, HTML, login or bot page drops the walk to one request at a time (at `GEM_BIDPLUS_RPS`) for the rest of the run |
+| `GEM_LIST_RPS` | same as `GEM_LIST_CONCURRENCY` | Cap on list request starts per second |
 | `GEM_CIRCUIT_COOLDOWN_S` | `1800` | Pause after a bot or login page |
 | `GEM_CONNECT_TIMEOUT_S`, `GEM_READ_TIMEOUT_S` | `10`, `60` | |
 | `GEM_MAX_FILE_BYTES`, `GEM_MAX_TENDER_BYTES` | 50 MB, 250 MB | Per file and per tender |
@@ -58,7 +60,7 @@ embedding model directory is missing, or the fake-GeM switch is on.
 | Variable | Default | Notes |
 |---|---|---|
 | `OCR_LANGUAGES` | `eng+hin` | Tesseract languages |
-| `OCR_WORKERS` | `2` | OCR processes |
+| `OCR_WORKERS` | `4` (1 to 8) | OCR processes |
 | `OCR_MIN_TEXT_CHARS` | `40` | Pages with less native text are OCRed |
 | `OCR_DPI` | `300` | |
 
@@ -68,7 +70,8 @@ embedding model directory is missing, or the fake-GeM switch is on.
 |---|---|---|
 | `EMBEDDING_MODEL_NAME` | `BAAI/bge-small-en-v1.5` | |
 | `EMBEDDING_MODEL_DIR` | unset | Pinned artifact (`/opt/models/bge-small-en-v1.5` in the image) |
-| `EMBEDDING_WORKERS` | `2` | |
+| `EMBEDDING_WORKERS` | `4` (1 to 8) | Embedding processes |
+| `EMBEDDING_BATCH_SIZE` | `64` | Rows per fastembed call; 64 beat 256 by about 25 percent in a benchmark |
 | `FEED_RATE_PER_MINUTE`, `SEARCH_RATE_PER_MINUTE` | `120`, `60` | Per client |
 
 ## Analysis jobs
@@ -96,7 +99,7 @@ embedding model directory is missing, or the fake-GeM switch is on.
 | `BEDROCK_REGION` | `us-east-1` | The only resource outside ap-south-1 |
 | `BEDROCK_MODEL_ID` | `openai.gpt-oss-120b-1:0` | |
 | `BEDROCK_EXTRACTION_MAX_TOKENS`, `BEDROCK_RANK_MAX_TOKENS` | `2048`, `1536` | Set on every call; reasoning tokens count against them |
-| `BEDROCK_CONCURRENCY` | `4` | |
+| `BEDROCK_CONCURRENCY` | `8` (1 to 16) | Bedrock calls at once |
 | `BEDROCK_DAILY_INPUT_TOKEN_LIMIT`, `BEDROCK_DAILY_OUTPUT_TOKEN_LIMIT` | 20,000,000, 2,000,000 | Cost guard, persisted across restarts; new analyses get 429 `daily_ai_budget_reached` once reached |
 | `BEDROCK_CONNECT_TIMEOUT_S`, `BEDROCK_READ_TIMEOUT_S` | `10`, `120` | |
 
@@ -137,3 +140,21 @@ embedding model directory is missing, or the fake-GeM switch is on.
 
 Mobile build variables are listed in `docs/mobile.md`. Deployment script variables are in
 `docs/aws-deployment.md`.
+
+## Tuning without a code change
+
+On AWS the application reads these optional SSM parameters once at startup, under
+`/onbusiness/gem-tender-match/<env>/tuning/`: `gem-list-concurrency`, `gem-list-rps`,
+`bedrock-concurrency`, `embedding-workers`, `embedding-batch-size` and `ocr-workers`. None
+exist by default. A parameter overrides the default above; a variable set in the container
+environment overrides the parameter. An invalid value is logged and ignored. Set
+`TUNING_PARAMETER_PATH` to another path, or to `off` to skip SSM.
+
+```bash
+aws ssm put-parameter --region ap-south-1 --type String --overwrite \
+  --name /onbusiness/gem-tender-match/prod/tuning/gem-list-concurrency --value 10
+scripts/deploy/update_instance.sh   # restart; the new value applies from the next catalog run
+```
+
+Delete the parameter (`aws ssm delete-parameter --name ...`) and restart to go back to the
+default.

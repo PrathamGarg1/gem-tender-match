@@ -22,6 +22,7 @@ Legend: `[x]` done and verified locally, `[ ]` not done, `[~]` in progress, `[bl
 - [x] Per-host token bucket limiter, in-flight caps, interactive priority, circuit breaker - `tests/unit/test_limiter.py`
 - [x] SSRF-safe HTTP layer (redirect revalidation, byte limits, bot/login/HTML detection) - `app/gem/http.py`
 - [x] Manual refresh and full rebuild: durable lock (409), page checkpoints, run-level retries, cancel, resume, restart recovery, idempotency - `tests/integration/test_catalog_refresh.py`
+- [x] Concurrent list walk (`GEM_LIST_CONCURRENCY`, default 20, up to 50) with one shared GeM session, drop to one request at a time on any 429, 403, HTML or bot page, and a watermark-plus-set checkpoint so resume after a crash skips no page - `tests/integration/test_catalog_concurrency.py`
 - [x] Staged build: only new/changed rows embedded, closures, single-transaction commit, old index kept on failure
 - [x] FTS5 whole-token acronyms + bge-small-en-v1.5 + weighted RRF top-50 hybrid search
 - [x] Atomic index swap, concurrent reads during swaps - `tests/integration/test_search_quality.py`
@@ -93,7 +94,7 @@ Legend: `[x]` done and verified locally, `[ ]` not done, `[~]` in progress, `[bl
 ## Gate 8: AWS CDK and operations (complete in code, nothing deployed)
 
 - [x] Stateful stack: KMS key with rotation, versioned private S3 bucket with per-prefix lifecycle and Bucket Keys, ECR (immutable, scan on push, keep 10), Cognito admin pool (no self sign-up, TOTP MFA required in prod, `admins` group, PKCE public client), two generated HMAC secrets, 30 GiB encrypted gp3 data volume; retained with termination protection in prod
-- [x] Application stack: two public subnets and no NAT; ALB with HTTPS, HTTP redirect, 120 s idle timeout, invalid-header dropping and deletion protection; DNS-validated or imported certificate; Route 53 alias; one t4g.medium on AL2023 ARM with IMDSv2 (hop limit 1), no key pair, no SSH, Elastic IP; log groups; nine alarms on an encrypted topic; optional CloudTrail
+- [x] Application stack: two public subnets and no NAT; ALB with HTTPS, HTTP redirect, 120 s idle timeout, invalid-header dropping and deletion protection; DNS-validated or imported certificate; Route 53 alias; one Graviton instance (c7g.xlarge in production) on AL2023 ARM with IMDSv2 (hop limit 1), no key pair, no SSH, Elastic IP; the instance attaches the retained data volume itself so replacement works; log groups; seven alarms on an encrypted topic, plus two CPU credit alarms on burstable types; optional CloudTrail
 - [x] Instance role scoped to the four S3 prefixes, the one Bedrock model ARN, the three named SNS platform applications and their endpoints, the two application secrets (never push credentials), ECR pull, its own SSM parameters and logs, and `PutMetricData` limited to its namespaces
 - [x] Offline `cdk synth` for dev and prod with the cdk-nag AwsSolutions pack passing (each acknowledgement has a reason) and no context lookups - `infra/cdk/test/stacks.test.ts` (17 tests), ESLint with `eslint-plugin-awscdk`, Prettier, `tsc`
 - [x] Instance bootstrap (`infra/cdk/instance`): data volume found by NVMe serial and mounted by UUID, formatted only when blank; pinned Litestream with checksum; first-boot restore only when `app.db` is absent; container with host networking, all capabilities dropped and awslogs; CloudWatch agent for memory, disk and EMF; shellcheck clean
@@ -169,7 +170,7 @@ Decisions made without asking, per the owner's instruction to proceed with sensi
 | iOS push environments | Platform value `ios_sandbox` for development builds and `ios` for TestFlight/App Store builds. |
 | CDK validation | cdk-nag 3.x reports through CDK policy validation (`Validations.of(...)`), so any unacknowledged AwsSolutions finding fails `cdk synth`. |
 | Availability Zones | Instance and data volume in `ap-south-1b`; the ALB's second zone is `ap-south-1c`. Zones are configuration, never looked up, so synth needs no credentials. `ap-south-1a` had no t4g.medium capacity on 13 Dec 2026. |
-| Instance size | t4g.medium (2 vCPU, 4 GiB) in unlimited credit mode, with alarms on low credit balance and any surplus charge. |
+| Instance size | Production c7g.xlarge (4 vCPU, 8 GiB, not burstable) so catalog rebuilds and OCR run at full speed; t4g.xlarge is the fallback if capacity is short (`INSTANCE_TYPE=t4g.xlarge` for diff and deploy). Development t4g.medium in unlimited credit mode. The CPU credit alarms exist only for burstable types. |
 | Root and data volumes | 20 GiB root, 30 GiB data, both gp3 at baseline performance and encrypted with the stack key. |
 | Image tag | `YYYYMMDDHHMMSS-<12-char commit>` in an immutable ECR repository; the tag lives in SSM `/onbusiness/gem-tender-match/{env}/image-tag`, created as `none`. |
 | Deploy order | Stateful stack, then application stack, then image push, then `update_instance.sh`. The service retries every 15 s until an image exists. |

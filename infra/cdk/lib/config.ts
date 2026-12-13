@@ -69,7 +69,24 @@ export function names(envName: EnvName) {
       iosTeamId: `${prefix}/app/ios-team-id`,
       androidCertSha256: `${prefix}/app/android-cert-sha256`,
     },
+    /**
+     * Optional performance settings the application reads at startup (app/config/tuning.py).
+     * None exist until the owner creates one; a missing parameter keeps the default.
+     */
+    tuningParameters: [
+      'gem-list-concurrency',
+      'gem-list-rps',
+      'bedrock-concurrency',
+      'embedding-workers',
+      'embedding-batch-size',
+      'ocr-workers',
+    ].map((name) => `${prefix}/tuning/${name}`),
   };
+}
+
+/** T-family instances earn and spend CPU credits; the credit alarms apply only to them. */
+export function isBurstable(instanceType: string): boolean {
+  return /^t\d/.test(instanceType);
 }
 
 type Lookup = (key: string) => string | undefined;
@@ -109,7 +126,9 @@ const BASE: Record<EnvName, DeploymentConfig> = {
     domainName: `api.${DEFAULT_HOSTED_ZONE_NAME}`,
     hostedZoneId: DEFAULT_HOSTED_ZONE_ID,
     hostedZoneName: DEFAULT_HOSTED_ZONE_NAME,
-    instanceType: 't4g.medium',
+    // 4 non-burstable Graviton vCPUs, 8 GiB, so catalog rebuilds and OCR run at full speed.
+    // If ap-south-1b is short of capacity, deploy with INSTANCE_TYPE=t4g.xlarge.
+    instanceType: 'c7g.xlarge',
     dataVolumeGiB: 30,
     rootVolumeGiB: 20,
     bedrockRegion: 'us-east-1',
