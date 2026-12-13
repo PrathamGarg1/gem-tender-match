@@ -10,7 +10,9 @@ Status: release configuration is complete and validated (`expo config` for all p
 | Google Play developer account | Android listing | Play Console |
 | Android upload keystore (or let EAS generate one) | Signed `.aab` | EAS credentials, or local builds with `scripts/local/android_release_build.sh` (see `docs/mobile.md`); never the repo |
 | Firebase project with the Android app (`in.onbusiness.gemtendermatch`) | FCM tokens | `google-services.json` as EAS file secret `GOOGLE_SERVICES_JSON`; service-account JSON in Secrets Manager for SNS (see `docs/push-setup.md`) |
-| Apple Developer account, team ID | iOS builds, APNs | EAS credentials |
+| Apple Developer Program membership (paid), team ID | iOS builds, APNs, universal links | EAS credentials; `IOS_TEAM_ID` for the backend's apple-app-site-association |
+| App Store Connect API key (issuer ID, key ID, .p8) or an Apple ID with App Manager access | `eas build` credentials and `eas submit` to TestFlight | EAS credentials (`eas credentials`), never the repo |
+| App Store Connect app record for `in.onbusiness.gemtendermatch` and its Apple ID number | `eas submit` | `ascAppId` in `eas.json` `submit.production.ios`, or answer the `eas submit` prompt |
 | APNs auth key (.p8), key ID | SNS APNs platform apps | Secrets Manager only |
 | Official OnBusiness icon, adaptive icon and splash artwork | Store listing | Replace `apps/mobile/assets/*.png` |
 | Privacy policy URL | Both stores | Defaults to `https://api.<domain>/privacy` |
@@ -34,6 +36,25 @@ APP_VERSION=1.0.0 IOS_BUILD_NUMBER=1 eas build --profile production --platform i
 eas submit --profile production --platform android    # Play internal track, draft
 eas submit --profile production --platform ios        # App Store Connect / TestFlight
 ```
+
+## iOS build profiles
+
+| Profile | Output | Needs Apple credentials |
+| --- | --- | --- |
+| `development-simulator` | Dev-client `.app` for the iOS Simulator | No (Expo account only) |
+| `preview-simulator` | Release `.app` for the Simulator against the live API | No (Expo account only) |
+| `production-simulator` | Production-config `.app` for the Simulator | No (Expo account only) |
+| `preview` | Ad hoc `.ipa` for registered devices | Yes |
+| `production` | App Store `.ipa` for TestFlight and review | Yes |
+
+```bash
+cd apps/mobile
+eas build --profile preview-simulator --platform ios   # download the .tar.gz, then: xcrun simctl install booted OnBusinessTenderMatch.app
+```
+
+Simulator builds need macOS with Xcode locally (`expo run:ios`) or an EAS cloud build. They are unsigned, so no Apple account is involved.
+
+Release builds (preview and production) differ from development builds on iOS: `aps-environment` is `production`, App Transport Security allows HTTPS only (no local-network exception), and the dev launcher's local-network and Bonjour entries are removed (`plugins/withIosReleaseInfoPlist.js`). The app asks for no camera, photo, document, location or Face ID access, so it declares no usage strings; tender PDFs open in the in-app browser.
 
 With Play App Signing, Google re-signs the app with its own key. Add both the upload certificate SHA-256 and the Play app-signing certificate SHA-256 (Play Console, App integrity) to `ANDROID_CERT_SHA256`, comma-separated, so verified links work for sideloaded and Play-installed copies.
 

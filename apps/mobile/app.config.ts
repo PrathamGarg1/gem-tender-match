@@ -26,6 +26,7 @@ if (!Number.isInteger(ANDROID_VERSION_CODE) || ANDROID_VERSION_CODE < 1) {
 }
 
 const universalLinks = API_DOMAIN !== '';
+const release = APP_ENV !== 'development';
 
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
@@ -109,11 +110,15 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   plugins: [
     './plugins/withReleaseSigning',
+    ['./plugins/withIosReleaseInfoPlist', { release }],
     'expo-router',
-    'expo-secure-store',
+    // Secure storage never asks for biometrics, so no Face ID usage string.
+    ['expo-secure-store', { faceIDPermission: false }],
     [
       'expo-notifications',
       {
+        // Preview (ad hoc) and production builds both register with production APNs.
+        mode: release ? 'production' : 'development',
         icon: './assets/notification-icon.png',
         color: '#1B4A8F',
         defaultChannel: 'analysis-ready',
@@ -136,7 +141,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     appEnv: APP_ENV,
     apiUrl: apiUrl(),
     deepLinkScheme: SCHEME,
-    apnsEnvironment: APP_ENV === 'development' ? 'development' : 'production',
+    apnsEnvironment: release ? 'production' : 'development',
     // Android push needs Firebase; without google-services.json the device cannot get a token.
     androidPushConfigured: Boolean(GOOGLE_SERVICES_JSON),
     privacyPolicyUrl: process.env.PRIVACY_POLICY_URL ?? `${apiUrl()}/privacy`,
