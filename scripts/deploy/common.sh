@@ -2,9 +2,9 @@
 # Shared settings for the owner-run deployment scripts. Source it; do not run it.
 #
 # Required: ENV_NAME=dev|prod. Deploy-time stack settings are read by infra/cdk/bin/app.ts
-# from the environment: DOMAIN_NAME (default api.gem.onbusiness.in, api-dev.gem.onbusiness.in for
-# dev), HOSTED_ZONE_NAME (default gem.onbusiness.in), HOSTED_ZONE_ID (default
-# Z10197113V4APZMK66CXS) and the optional CERTIFICATE_ARN, ALARM_EMAIL, CREATE_CLOUD_TRAIL,
+# from the environment: DOMAIN_NAME (default api.mobile.onbusiness.in, api-dev.mobile.onbusiness.in for
+# dev), HOSTED_ZONE_NAME (default mobile.onbusiness.in), HOSTED_ZONE_ID (default
+# Z10186111GMKA8FBDSBOM) and the optional CERTIFICATE_ARN, ALARM_EMAIL, CREATE_CLOUD_TRAIL,
 # DUAL_STACK.
 #
 # Credentials from `aws login` need botocore[crt] for the Python scripts; the AWS CLI v2
@@ -44,8 +44,8 @@ require_account() {
 }
 
 require_stack_settings() {
-  HOSTED_ZONE_NAME="${HOSTED_ZONE_NAME:-gem.onbusiness.in}"
-  HOSTED_ZONE_ID="${HOSTED_ZONE_ID:-Z10197113V4APZMK66CXS}"
+  HOSTED_ZONE_NAME="${HOSTED_ZONE_NAME:-mobile.onbusiness.in}"
+  HOSTED_ZONE_ID="${HOSTED_ZONE_ID:-Z10186111GMKA8FBDSBOM}"
   if [ -z "${DOMAIN_NAME:-}" ]; then
     if [ "$ENV_NAME" = prod ]; then DOMAIN_NAME="api.$HOSTED_ZONE_NAME"; else DOMAIN_NAME="api-dev.$HOSTED_ZONE_NAME"; fi
   fi

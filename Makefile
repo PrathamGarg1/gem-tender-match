@@ -51,7 +51,7 @@ ts-lint:
 ts-test: ts-build
 	pnpm -r run test
 
-# Offline synth. Domain and hosted zone default to gem.onbusiness.in in infra/cdk/lib/config.ts.
+# Offline synth. Domain and hosted zone default to mobile.onbusiness.in in infra/cdk/lib/config.ts.
 ENV_NAME ?= prod
 CDK_CONTEXT = -c envName=$(ENV_NAME) $(if $(HOSTED_ZONE_ID),-c hostedZoneId=$(HOSTED_ZONE_ID)) \
 	$(if $(DOMAIN_NAME),-c domainName=$(DOMAIN_NAME)) $(if $(HOSTED_ZONE_NAME),-c hostedZoneName=$(HOSTED_ZONE_NAME))

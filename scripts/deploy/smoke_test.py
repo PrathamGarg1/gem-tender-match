@@ -2,7 +2,7 @@
 """Post-deploy smoke test against a running environment. Read-only apart from one search.
 
     cd services/backend
-    uv run python ../../scripts/deploy/smoke_test.py https://api.gem.onbusiness.in
+    uv run python ../../scripts/deploy/smoke_test.py https://api.mobile.onbusiness.in
     uv run python ../../scripts/deploy/smoke_test.py http://127.0.0.1:8000 --local
 
 Checks: HTTP to HTTPS redirect, TLS, live and ready health, one catalog search, the public
