@@ -149,6 +149,12 @@ class SellerPreferences(StrictModel):
     experience_years: int | None = Field(default=None, ge=0, le=100)
 
 
+class RankedClaim(StrictModel):
+    kind: Literal["headline", "why", "blocker", "caution"]
+    text: str
+    evidence_ids: list[str] = Field(description="Evidence lines that contain this claim's facts")
+
+
 class Recommendation(StrictModel):
     bid_number: str
     title: str
@@ -165,6 +171,10 @@ class Recommendation(StrictModel):
     startup_relaxation: LabelledRequirement | None
     mse_relaxation: LabelledRequirement | None
     warnings: list[str]
+    claims: list[RankedClaim] = Field(
+        default_factory=list,
+        description="Model-written headline, reasons, blockers and cautions with the evidence ids that support each",
+    )
 
 
 class BestThreeResponse(StrictModel):

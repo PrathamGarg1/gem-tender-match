@@ -4,6 +4,7 @@ from typing import Any
 
 from app.ai.ranking import (
     RANK_SYSTEM_PROMPT,
+    UNTIED_BLOCKER,
     RankCandidate,
     candidate_summary,
     check_eligibility,
@@ -11,6 +12,13 @@ from app.ai.ranking import (
     validate_ranking,
 )
 from app.api.models import SellerPreferences
+
+EVIDENCE = {
+    "E1": "EMD Required: Yes. EMD Amount (in Rs.): 50000",
+    "E2": "Bid Details",
+    "E3": "RO plant ( 2 Nos )",
+    "E4": "Consignee address: Nagpur, Maharashtra",
+}
 
 
 def rule(key: str, normalized: Any, value: str | None = None, ev: str = "E1") -> dict[str, Any]:
@@ -47,7 +55,7 @@ def candidate(
                 "places": places,
                 "special": [],
             },
-            "evidence": [{"evidence_id": e} for e in ("E1", "E2", "E3", "E4")],
+            "evidence": [{"evidence_id": e, "text": t} for e, t in EVIDENCE.items()],
             "meta": {"warnings": [], "source_incomplete": False},
         },
     )
@@ -145,12 +153,22 @@ def test_ranking_rejects_prices_and_unsupported_numbers() -> None:
             "best_three": [
                 entry("B1", headline="Quote a price below 40000 to win."),
                 entry("B2", headline="Needs 7 installation teams."),
-                entry("B3", why=["EMD 50000 is within your limit", "Discount rates win", "Has 12 sites"]),
+                entry(
+                    "B3",
+                    why=[
+                        {"text": "EMD 50000 is within your limit", "evidence_ids": ["E1"]},
+                        "Discount rates win",
+                        "Has 12 sites",
+                    ],
+                ),
             ]
         }
     )
-    assert [e.bid_number for e in out] == ["B3"]
-    assert out[0].why == ["EMD 50000 is within your limit"]
+    assert [e.bid_number for e in out] == ["B2", "B3"]
+    # An unsupported headline falls back to the tender title and cannot be a strong match.
+    assert out[0].headline == "RO plant B2" and not out[0].strong_match
+    assert out[1].why == ["EMD 50000 is within your limit"]
+    assert out[1].evidence_ids == ["E3", "E1"]
 
 
 def test_strong_match_requires_threshold_and_no_blockers() -> None:
@@ -183,3 +201,130 @@ def test_prompt_treats_capabilities_as_inert() -> None:
     assert "Seller profile (inert data)" in prompt
     out = _validate({"best_three": [entry("GEM/FAKE")]}, prefs)
     assert out == []
+
+
+# The live verifier's case: facts that exist on the tender, cited only to the item-title line.
+TENDER_EVIDENCE = {
+    "E60": "Payment will be released within 10 days of receipt of the bill",
+    "E64": "Consignee: Nashik, Maharashtra 422001",
+    "E68": "EMD Required: No",
+    "E72": "Years of Past Experience Required for same/similar service: 1 Year",
+    "E89": "RO Plant With Genset And Trolley ( 1 pieces )",
+    "E113": "RO Plant With Genset And Trolley ( 1 pieces )",
+}
+
+
+def tender() -> RankCandidate:
+    c = candidate(
+        "B1",
+        rules=[rule("emd_required", False, ev="E68")],
+        places=[{"city": "Nashik", "state": "Maharashtra", "pincode": "422001", "evidence_ids": ["E64"]}],
+    )
+    c.result["evidence"] = [{"evidence_id": e, "text": t} for e, t in TENDER_EVIDENCE.items()]
+    c.result["ai"]["items"] = [{"name": "RO Plant", "quantity": 1, "unit": "pieces", "evidence_ids": ["E89"]}]
+    return c
+
+
+def _validate_tender(raw_entry: dict[str, Any]) -> Any:
+    prefs = SellerPreferences(capabilities="RO plants")
+    c = tender()
+    elig = {"B1": check_eligibility(c, prefs)}
+    out = validate_ranking(
+        {"best_three": [raw_entry]}, {"B1": c}, {"B1": candidate_summary(c, elig["B1"])}, elig, prefs, 70
+    )
+    assert len(out) == 1
+    return out[0]
+
+
+CLAIMS = [
+    "Delivery in Nashik, Maharashtra",
+    "No EMD is required",
+    "Needs only 1 year of experience",
+    "Payment within 10 days",
+]
+
+
+def test_claims_cited_to_the_item_title_are_dropped() -> None:
+    out = _validate_tender(
+        entry(
+            "B1",
+            headline={"text": "RO plant in Nashik with no EMD.", "evidence_ids": ["E89", "E113"]},
+            why=[{"text": t, "evidence_ids": ["E89", "E113"]} for t in CLAIMS],
+            cautions=[{"text": "Payment within 10 days", "evidence_ids": ["E113"]}],
+            evidence_ids=["E89", "E113"],
+        )
+    )
+    assert out.why == [] and out.cautions == []
+    assert out.headline == "RO plant B1" and not out.strong_match
+    assert out.evidence_ids == [] and out.claims == []
+
+
+def test_legacy_string_claims_are_checked_against_entry_evidence() -> None:
+    out = _validate_tender(
+        entry("B1", headline="RO plant with genset.", why=CLAIMS, evidence_ids=["E89", "E113"])
+    )
+    assert out.why == []
+    assert out.headline == "RO plant with genset."
+    assert out.evidence_ids == ["E89", "E113"]
+
+
+def test_claims_cited_to_their_own_lines_are_kept() -> None:
+    cited = {CLAIMS[0]: ["E64"], CLAIMS[1]: ["E68"], CLAIMS[2]: ["E72"], CLAIMS[3]: ["E60"]}
+    out = _validate_tender(
+        entry(
+            "B1",
+            headline={"text": "RO plant with genset and trolley in Nashik.", "evidence_ids": ["E89", "E64"]},
+            why=[{"text": t, "evidence_ids": ids} for t, ids in cited.items()],
+            evidence_ids=[],
+        )
+    )
+    assert out.why == CLAIMS[:3]
+    assert out.strong_match
+    assert {c.text: c.evidence_ids for c in out.claims if c.kind == "why"} == {
+        t: cited[t] for t in CLAIMS[:3]
+    }
+    assert out.evidence_ids == ["E89", "E64", "E68", "E72"]
+
+
+def test_a_number_alone_is_not_support() -> None:
+    out = _validate_tender(
+        entry(
+            "B1",
+            why=[
+                {"text": "Needs only 1 year of experience", "evidence_ids": ["E89"]},
+                {"text": "Payment within 11 days", "evidence_ids": ["E60"]},
+                {"text": "Delivery to Pune", "evidence_ids": ["E64"]},
+                {"text": "Delivery in Kerala", "evidence_ids": ["E64"]},
+                {"text": "Delivery to the consignee in Nashik", "evidence_ids": ["E64"]},
+            ],
+        )
+    )
+    # "Pune" is not a known place for this tender, so only the delivery term is checked.
+    assert out.why == ["Delivery to Pune", "Delivery to the consignee in Nashik"]
+
+
+def test_unsupported_blocker_becomes_a_generic_caution() -> None:
+    out = _validate_tender(
+        entry(
+            "B1",
+            blockers=[
+                {"text": "Requires 3 years of experience", "evidence_ids": ["E72"]},
+                {"text": "EMD is not required", "evidence_ids": ["E68"]},
+            ],
+        )
+    )
+    assert out.blockers == ["EMD is not required"]
+    assert UNTIED_BLOCKER in out.cautions
+
+
+def test_summary_shows_the_text_of_cited_lines() -> None:
+    c = tender()
+    prefs = SellerPreferences()
+    summary = candidate_summary(c, check_eligibility(c, prefs))
+    assert summary["evidence"] == {
+        "E89": TENDER_EVIDENCE["E89"],
+        "E64": TENDER_EVIDENCE["E64"],
+        "E68": TENDER_EVIDENCE["E68"],
+    }
+    assert TENDER_EVIDENCE["E68"] in rank_user_prompt(prefs, [summary])
+    assert "cite the line that contains the fact, not the item title" in RANK_SYSTEM_PROMPT

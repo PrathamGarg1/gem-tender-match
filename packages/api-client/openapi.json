@@ -874,6 +874,40 @@
         "title": "NotificationRegistrationResult",
         "type": "object"
       },
+      "RankedClaim": {
+        "additionalProperties": false,
+        "properties": {
+          "evidence_ids": {
+            "description": "Evidence lines that contain this claim's facts",
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence Ids",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "headline",
+              "why",
+              "blocker",
+              "caution"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "text",
+          "evidence_ids"
+        ],
+        "title": "RankedClaim",
+        "type": "object"
+      },
       "RebuildRequest": {
         "additionalProperties": false,
         "properties": {
@@ -908,6 +942,14 @@
               "type": "string"
             },
             "title": "Cautions",
+            "type": "array"
+          },
+          "claims": {
+            "description": "Model-written headline, reasons, blockers and cautions with the evidence ids that support each",
+            "items": {
+              "$ref": "#/components/schemas/RankedClaim"
+            },
+            "title": "Claims",
             "type": "array"
           },
           "emd": {

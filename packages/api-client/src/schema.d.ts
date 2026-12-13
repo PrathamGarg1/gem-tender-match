@@ -573,6 +573,21 @@ export interface components {
             /** Registered */
             registered: boolean;
         };
+        /** RankedClaim */
+        RankedClaim: {
+            /**
+             * Evidence Ids
+             * @description Evidence lines that contain this claim's facts
+             */
+            evidence_ids: string[];
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "headline" | "why" | "blocker" | "caution";
+            /** Text */
+            text: string;
+        };
         /** RebuildRequest */
         RebuildRequest: {
             /**
@@ -589,6 +604,11 @@ export interface components {
             blockers: string[];
             /** Cautions */
             cautions: string[];
+            /**
+             * Claims
+             * @description Model-written headline, reasons, blockers and cautions with the evidence ids that support each
+             */
+            claims?: components["schemas"]["RankedClaim"][];
             emd: components["schemas"]["LabelledRequirement"] | null;
             /** End At */
             end_at: string | null;
