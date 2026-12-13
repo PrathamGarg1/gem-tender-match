@@ -80,9 +80,15 @@ Legend: `[x]` done and verified locally, `[ ]` not done, `[~]` in progress, `[bl
 - [x] Public pages on the API domain: `/privacy`, `/.well-known/apple-app-site-association`, `/.well-known/assetlinks.json`, and an `/analysis/{id}` fallback page - `tests/contract/test_public_pages.py`
 - [blocked] Live device delivery: needs the owner's Firebase project, APNs key, and a deployed stack
 
-## Gate 7: admin
+## Gate 7: admin (complete, live Cognito login pending deployment)
 
-- [ ] Cognito PKCE login, access-token validation, refresh/rebuild/progress/cancel/resume
+- [x] React and Vite dashboard (`apps/admin`) served by the API under `/admin/`: Cognito hosted-UI sign-in with authorization code and PKCE (S256, state check, public client, no secret), token refresh, sign-out with refresh-token revocation - `apps/admin/src/admin.test.tsx`
+- [x] Catalog screen: last successful refresh (IST), open tenders, index version, stale warning after 24 hours, Refresh GeM and update index, Full index rebuild (type REBUILD, then a second confirmation)
+- [x] Current run: mode, start, state and phase, GeM page of total, rows seen, new, changed, closed, embedded, errors; safe cancel with confirmation; resume of interrupted, cancelled or failed runs
+- [x] Idempotency-Key reused when a start's outcome is unknown; conflict (`catalog_run_active`) shown plainly
+- [x] Backend access-token validation (token_use, client_id, issuer, signature, expiry, admins group) and non-admin rejection - `services/backend/tests/unit/test_admin_auth.py`; refresh idempotency, mutual exclusion, rebuild confirmation, cancel and resume - `tests/integration/test_catalog_refresh.py`
+- [x] Admin pages served with strict CSP (no inline script), frame-ancestors none, COOP, HSTS outside local, assets confined to the build directory - `services/backend/tests/contract/test_admin_ui.py`
+- [x] Guard test: no scheduler, timer, EventBridge rule or code path other than the admin API starts or resumes a catalog run
 
 ## Gate 8: AWS CDK and operations
 
@@ -139,6 +145,10 @@ Decisions made without asking, per the owner's instruction to proceed with sensi
 | Push credential locations | Secrets `/onbusiness/gem-tender-match/{env}/push/fcm-service-account` and `/push/apns-token-key`; ARN parameters `/onbusiness/gem-tender-match/{env}/sns/{android,ios-sandbox,ios}-platform-application-arn`; platform applications named `onbusiness-gem-{env}-{android,ios-sandbox,ios}`. |
 | App-link association | `IOS_TEAM_ID` and `ANDROID_CERT_SHA256` (comma-separated fingerprints) settings fill the association files; both are empty until the owner supplies them, in which case the files list no apps and only the custom scheme works. |
 | Privacy policy | Served by the API at `/privacy` from the backend source, so it changes only through review. |
+| Admin auth library | No Amplify: a small PKCE implementation on Web Crypto keeps the bundle small and the CSP strict. |
+| Admin session storage | Access and refresh tokens are kept in `sessionStorage` (tab-scoped, cleared on sign-out); a strict CSP with no inline script limits exposure. Tokens are never sent anywhere except Cognito and `/v1/admin/*`. |
+| Admin runtime config | `/admin/config.json` returns only the Cognito domain and public SPA client ID from server settings, so one admin build works in every environment. Callback URL is `https://{api-domain}/admin/callback`; sign-out URL is `https://{api-domain}/admin/`. |
+| Admin scopes | `openid email`; the access token carries `cognito:groups`. |
 | iOS push environments | Platform value `ios_sandbox` for development builds and `ios` for TestFlight/App Store builds. |
 
 ## Environment notes
