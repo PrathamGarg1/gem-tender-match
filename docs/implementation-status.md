@@ -168,7 +168,7 @@ Decisions made without asking, per the owner's instruction to proceed with sensi
 | Admin scopes | `openid email`; the access token carries `cognito:groups`. |
 | iOS push environments | Platform value `ios_sandbox` for development builds and `ios` for TestFlight/App Store builds. |
 | CDK validation | cdk-nag 3.x reports through CDK policy validation (`Validations.of(...)`), so any unacknowledged AwsSolutions finding fails `cdk synth`. |
-| Availability Zones | Instance and data volume in `ap-south-1a`; the ALB's second zone is `ap-south-1b`. Zones are configuration, never looked up, so synth needs no credentials. |
+| Availability Zones | Instance and data volume in `ap-south-1b`; the ALB's second zone is `ap-south-1c`. Zones are configuration, never looked up, so synth needs no credentials. `ap-south-1a` had no t4g.medium capacity on 13 Dec 2026. |
 | Instance size | t4g.medium (2 vCPU, 4 GiB) in unlimited credit mode, with alarms on low credit balance and any surplus charge. |
 | Root and data volumes | 20 GiB root, 30 GiB data, both gp3 at baseline performance and encrypted with the stack key. |
 | Image tag | `YYYYMMDDHHMMSS-<12-char commit>` in an immutable ECR repository; the tag lives in SSM `/onbusiness/gem-tender-match/{env}/image-tag`, created as `none`. |

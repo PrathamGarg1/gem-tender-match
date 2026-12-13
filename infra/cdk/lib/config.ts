@@ -101,8 +101,10 @@ const BASE: Record<EnvName, DeploymentConfig> = {
     envName: 'prod',
     account: DEFAULT_ACCOUNT,
     region: 'ap-south-1',
-    availabilityZone: 'ap-south-1a',
-    secondAvailabilityZone: 'ap-south-1b',
+    // ap-south-1a had no t4g.medium capacity on 13 Dec 2026. CloudFormation
+    // cannot change an existing volume's zone, so the volume logical ID moved too.
+    availabilityZone: 'ap-south-1b',
+    secondAvailabilityZone: 'ap-south-1c',
     vpcCidr: '10.40.0.0/16',
     domainName: `api.${DEFAULT_HOSTED_ZONE_NAME}`,
     hostedZoneId: DEFAULT_HOSTED_ZONE_ID,

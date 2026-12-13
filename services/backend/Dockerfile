@@ -21,7 +21,10 @@ COPY packages ./packages
 COPY apps/admin ./apps/admin
 COPY apps/mobile/package.json ./apps/mobile/package.json
 COPY infra/cdk/package.json ./infra/cdk/package.json
-RUN pnpm install --frozen-lockfile --ignore-scripts --filter "@onbusiness/admin..." \
+# shared-types is a mobile dependency, not an admin one, so the admin filter
+# alone leaves it without node_modules and `tsc` missing.
+RUN pnpm install --frozen-lockfile --ignore-scripts \
+      --filter "@onbusiness/admin..." --filter "./packages/**" \
     && pnpm --filter "./packages/**" run build \
     && pnpm --filter @onbusiness/admin run build
 

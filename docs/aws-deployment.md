@@ -145,7 +145,7 @@ Infrastructure changes: `scripts/deploy/diff.sh`, then `scripts/deploy/deploy.sh
 
 Replacing the instance (for example a new AMI) keeps the data volume, bucket, key and pool.
 The new instance mounts the same volume by its filesystem UUID and restores from S3 only if
-`app.db` is missing. The volume lives in `ap-south-1a`; the instance must stay in that zone.
+`app.db` is missing. The volume lives in `ap-south-1b`; the instance must stay in that zone.
 
 ## Deleting
 

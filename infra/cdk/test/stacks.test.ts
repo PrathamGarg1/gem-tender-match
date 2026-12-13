@@ -128,7 +128,7 @@ describe('production', () => {
 
   it('creates the encrypted 30 GB gp3 data volume in the configured zone', () => {
     t.stateful.hasResourceProperties('AWS::EC2::Volume', {
-      AvailabilityZone: 'ap-south-1a',
+      AvailabilityZone: 'ap-south-1b',
       Size: 30,
       VolumeType: 'gp3',
       Encrypted: true,
@@ -148,15 +148,15 @@ describe('production', () => {
   it('uses public subnets in two zones with no NAT gateway', () => {
     t.application.resourceCountIs('AWS::EC2::NatGateway', 0);
     t.application.resourceCountIs('AWS::EC2::Subnet', 2);
-    t.application.hasResourceProperties('AWS::EC2::Subnet', { AvailabilityZone: 'ap-south-1a' });
     t.application.hasResourceProperties('AWS::EC2::Subnet', { AvailabilityZone: 'ap-south-1b' });
+    t.application.hasResourceProperties('AWS::EC2::Subnet', { AvailabilityZone: 'ap-south-1c' });
   });
 
   it('runs one Graviton instance with IMDSv2, no key pair, no SSH and a stable Elastic IP', () => {
     t.application.resourceCountIs('AWS::EC2::Instance', 1);
     t.application.hasResourceProperties('AWS::EC2::Instance', {
       InstanceType: 't4g.medium',
-      AvailabilityZone: 'ap-south-1a',
+      AvailabilityZone: 'ap-south-1b',
       KeyName: Match.absent(),
       ImageId: { Ref: Match.stringLikeRegexp('al2023.*arm64') },
     });

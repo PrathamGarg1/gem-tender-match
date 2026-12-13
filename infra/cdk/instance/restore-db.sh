@@ -15,7 +15,11 @@ staged="$DATA_DIR/app.db.restore-$stamp"
 
 args=(restore -config "$CONFIG" -o "$staged")
 [ -n "$TIMESTAMP" ] && args+=(-timestamp "$TIMESTAMP")
-sudo -u "#$APP_UID" /usr/local/bin/litestream "${args[@]}" "$DB"
+if ! id -u onbusiness >/dev/null 2>&1; then
+  echo "system user onbusiness is missing; run install.sh" >&2
+  exit 1
+fi
+sudo -u onbusiness /usr/local/bin/litestream "${args[@]}" "$DB"
 
 result="$(sqlite3 "$staged" 'PRAGMA integrity_check;')"
 if [ "$result" != "ok" ]; then

@@ -51,7 +51,8 @@ device="$(readlink -f "$by_id")"
 # Format only a blank volume. An existing filesystem is never touched.
 if [ -z "$(blkid -o value -s TYPE "$device" || true)" ]; then
   log "formatting blank data volume"
-  mkfs.xfs -L onbusiness-data "$device"
+  # XFS labels are limited to 12 characters.
+  mkfs.xfs -L obgem-data "$device"
 fi
 uuid="$(blkid -o value -s UUID "$device")"
 mkdir -p "$DATA_DIR"
@@ -72,9 +73,16 @@ sed -e "s|\${LOG_GROUP_SYSTEM}|$LOG_GROUP_SYSTEM|g" -e "s|\${METRICS_NAMESPACE}|
 /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-config -m ec2 -s \
   -c file:/opt/aws/amazon-cloudwatch-agent/etc/onbusiness-gem.json
 
+# Amazon Linux sudo does not accept a numeric uid. systemd units still use User=10001.
+if ! id -u onbusiness >/dev/null 2>&1; then
+  groupadd --system --gid "$APP_UID" onbusiness
+  useradd --system --uid "$APP_UID" --gid "$APP_UID" --home-dir "$DATA_DIR" \
+    --no-create-home --shell /sbin/nologin onbusiness
+fi
+
 log "restore SQLite from S3 only when app.db is absent"
 if [ ! -e "$DATA_DIR/app.db" ]; then
-  sudo -u "#$APP_UID" /usr/local/bin/litestream restore -config /etc/litestream.yml \
+  sudo -u onbusiness /usr/local/bin/litestream restore -config /etc/litestream.yml \
     -if-db-not-exists -if-replica-exists "$DATA_DIR/app.db"
 fi
 

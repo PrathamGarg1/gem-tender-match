@@ -191,7 +191,10 @@ export class StatefulStack extends Stack {
     this.jobTokenSecret = hmacSecret('JobTokenHmac', 'job-token-hmac');
     this.requestSecret = hmacSecret('RequestHmac', 'request-hmac');
 
-    this.dataVolume = new ec2.Volume(this, 'DataVolume', {
+    // DataVolumeB: a new logical ID, because an EBS AvailabilityZone cannot be
+    // updated in place. The previous prod volume stays in ap-south-1a under the
+    // retain policy. It was never attached.
+    this.dataVolume = new ec2.Volume(this, 'DataVolumeB', {
       availabilityZone: c.availabilityZone,
       size: Size.gibibytes(c.dataVolumeGiB),
       volumeType: ec2.EbsDeviceVolumeType.GP3,
