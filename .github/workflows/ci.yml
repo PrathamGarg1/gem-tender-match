@@ -40,8 +40,17 @@ jobs:
         run: make backend-lint
       - name: Type check
         run: make backend-typecheck
-      - name: Tests
-        run: uv --directory services/backend run pytest -q --cov=app --cov-report=term
+      - name: Backend unit and integration tests with OCR, search and backup restore
+        run: |
+          uv --directory services/backend run pytest -c pyproject.toml -q -ra tests ../../tests/integration \
+            --cov=app --cov-report=term --junitxml="$RUNNER_TEMP/backend-tests.xml"
+          python3 - <<'PY'
+          import os, xml.etree.ElementTree as ET
+          from pathlib import Path
+          report = ET.parse(Path(os.environ["RUNNER_TEMP"]) / "backend-tests.xml")
+          if report.findall(".//skipped"):
+              raise SystemExit("Backend tests were skipped. Check required binaries and model files.")
+          PY
       - name: Dependency audit
         run: |
           uv pip freeze --python services/backend/.venv/bin/python --exclude-editable > "$RUNNER_TEMP/backend-pins.txt"
@@ -73,8 +82,10 @@ jobs:
       - run: pnpm -r run lint
       - run: pnpm -r run typecheck
       - run: pnpm -r run test
-      - name: Local end-to-end with the generated TypeScript client
-        run: make e2e
+      - name: End-to-end seller and generated TypeScript client journeys
+        run: |
+          test -s packages/api-client/dist/index.js
+          make e2e
       - name: Seller and admin browser journeys with local fixtures
         run: |
           pnpm exec playwright install --with-deps chromium

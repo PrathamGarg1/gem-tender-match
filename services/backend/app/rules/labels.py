@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -255,6 +255,7 @@ class Match:
     normalized: Normalized
     unit: str | None
     evidence_ids: list[str]
+    schedule: str | None = None
 
 
 # In the two-column GeM form, the right-column answer can precede the
@@ -273,6 +274,12 @@ _BIDDER_CONTINUATION = _p(r"^Turnover\s+of\s+the\s+bidder\b")
 _TURNOVER_VALUE = _p(_TURNOVER_CELL)
 _EPBG_DURATION = _p(r"\bDuration\s+of\s+ePBG\s+(\d{1,4})\s*$")
 _EPBG_MONTHS = _p(r"required\s*\(\s*months?\s*\)\.?")
+_SCHEDULE_EMD = _p(
+    r"^Schedule\s+(\d{1,4})\b.*?\bEMD\s+(?:(Amount)\s*(?:\(in\s+INR\))?\s*)?"
+    r"₹?\s*(\d[\d,]*(?:\.\d+)?)\s*$"
+)
+_EMD_AMOUNT_SUFFIX = _p(r"Amount\s*\(in\s+INR\)\.?")
+_EVALUATION_HEADING = _p(r"^\s*\([^)]*\bEvaluation\s+Method\s*\)\.?\s*$")
 
 
 def _turnover_row(rule: Rule, first: EvidenceLine, second: EvidenceLine) -> Match | None:
@@ -301,6 +308,20 @@ def _turnover_row(rule: Rule, first: EvidenceLine, second: EvidenceLine) -> Matc
 def _match_at(rule: Rule, lines: list[EvidenceLine], i: int) -> Match | None:
     """Try the label at line i, also allowing it to wrap onto line i+1."""
     text = lines[i].text
+    if rule.key == "emd_amount" and (deposit := _SCHEDULE_EMD.match(text)):
+        refs = [lines[i].evidence_id]
+        if not deposit[2]:
+            if (
+                i + 1 == len(lines)
+                or lines[i].page != lines[i + 1].page
+                or not _EMD_AMOUNT_SUFFIX.fullmatch(lines[i + 1].text.strip())
+            ):
+                return None
+            refs.append(lines[i + 1].evidence_id)
+        amount, unit = parse_rupees(deposit[3])
+        if amount is None:
+            return None
+        return Match(deposit[3], amount, unit, refs, schedule=deposit[1])
     if rule.key == "epbg_duration_months" and i + 1 < len(lines):
         duration = _EPBG_DURATION.search(text)
         if (
@@ -344,6 +365,8 @@ def _match_at(rule: Rule, lines: list[EvidenceLine], i: int) -> Match | None:
     else:
         rest = _remainder(text, m.end())
     if found is None:
+        return None
+    if rule.key == "evaluation_method" and _EVALUATION_HEADING.match(searched[found.end() :]):
         return None
     # Narrative paragraphs can mention an evaluation method, amount or
     # turnover and then a numbered clause. They are not table fields.
@@ -407,17 +430,32 @@ def _matches(rule: Rule, lines: list[EvidenceLine]) -> list[Match]:
     return found
 
 
+def _grouped_rules(lines: list[EvidenceLine]) -> Iterator[tuple[str, str, list[Match]]]:
+    """Different lots can have different EMDs. Compare amounts only within one schedule."""
+    for rule in RULES:
+        matches = _matches(rule, lines)
+        if rule.key != "emd_amount":
+            yield rule.key, rule.label, matches
+            continue
+        deposits: dict[str, list[Match]] = {}
+        for match in matches:
+            if match.schedule is not None:
+                deposits.setdefault(match.schedule, []).append(match)
+        yield rule.key, rule.label, [m for m in matches if m.schedule is None]
+        for schedule, amounts in deposits.items():
+            yield f"emd_schedule_{schedule}", f"EMD for schedule {schedule}", amounts
+
+
 def extract_rules(main_lines: list[EvidenceLine]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Return (requirements, conflicts) as LabelledRequirement and ConflictWarning dicts."""
     requirements: list[dict[str, Any]] = []
     conflicts: list[dict[str, Any]] = []
-    for rule in RULES:
-        matches = _matches(rule, main_lines)
+    for key, label, matches in _grouped_rules(main_lines):
         if not matches:
             requirements.append(
                 {
-                    "key": rule.key,
-                    "label": rule.label,
+                    "key": key,
+                    "label": label,
                     "value": None,
                     "normalized": None,
                     "unit": None,
@@ -434,8 +472,8 @@ def extract_rules(main_lines: list[EvidenceLine]) -> tuple[list[dict[str, Any]],
         )
         requirements.append(
             {
-                "key": rule.key,
-                "label": rule.label,
+                "key": key,
+                "label": label,
                 "value": first.value,
                 "normalized": first.normalized if status == "found" else None,
                 "unit": first.unit,
@@ -446,7 +484,7 @@ def extract_rules(main_lines: list[EvidenceLine]) -> tuple[list[dict[str, Any]],
         if status == "conflict":
             conflicts.append(
                 {
-                    "field": rule.key,
+                    "field": key,
                     "values": list(dict.fromkeys(m.value for m in matches)),
                     "evidence_ids": evidence_ids,
                 }

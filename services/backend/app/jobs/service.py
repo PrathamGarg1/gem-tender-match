@@ -672,6 +672,17 @@ class JobService:
                     return LabelledRequirement(**rule)
             return None
 
+        emd = req("emd_amount", "emd_required")
+        schedules = [r for k, r in rules.items() if k.startswith("emd_schedule_")]
+        if schedules:
+            emd = LabelledRequirement(
+                key="emd_by_schedule",
+                label="EMD by schedule",
+                value="See schedule amounts",
+                normalized=None,
+                status="found",
+                evidence_ids=[i for r in schedules for i in r["evidence_ids"]],
+            )
         claims = [RankedClaim.model_validate(vars(c)) for c in entry.claims]
         reasons = list(entry.why)
         if not reasons:
@@ -710,7 +721,7 @@ class JobService:
             cautions=entry.cautions,
             evidence_ids=list(dict.fromkeys(i for claim in claims for i in claim.evidence_ids)),
             end_at=parse_iso(candidate.end_at) if candidate.end_at else None,
-            emd=req("emd_amount", "emd_required"),
+            emd=emd,
             epbg=req("epbg_percentage", "epbg_required"),
             startup_relaxation=req(
                 "startup_relaxation", "startup_relaxation_turnover", "startup_relaxation_experience"

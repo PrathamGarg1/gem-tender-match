@@ -35,6 +35,7 @@ const KEY_TERMS = [
   'past_performance_percent',
 ];
 function termPriority(key: string) {
+  if (key.startsWith('emd_schedule_')) return 0;
   const i = KEY_TERMS.indexOf(key);
   return i < 0 ? KEY_TERMS.length : i;
 }
@@ -348,14 +349,23 @@ export default function TenderDetailScreen() {
       ) : null}
       {!flags.stale || showEarlier ? (
         <>
-          {detail.conflicts.map((c) => (
-            <Banner
-              key={c.field}
-              tone="caution"
-              title="Sources disagree"
-              message={`${c.field} differs. ${c.values.join(' vs ')}`}
-            />
-          ))}
+          {detail.conflicts.map((c) => {
+            const auction = c.field === 'Closing time' && s.bid_number.includes('/R/');
+            const label = detail.requirements.find((r) => r.key === c.field)?.label ?? c.field;
+            return (
+              <Banner
+                key={c.field}
+                tone={auction ? 'info' : 'caution'}
+                title={auction ? 'Reverse auction' : 'Sources disagree'}
+                message={
+                  auction
+                    ? 'The auction and original bid have separate closing times. ' +
+                      c.values.join(' · ')
+                    : `${label} differs. ${c.values.join(' vs ')}`
+                }
+              />
+            );
+          })}
           {detail.special.length > 0 ? (
             <Card>
               <SectionTitle>Check before bidding</SectionTitle>

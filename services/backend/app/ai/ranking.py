@@ -150,12 +150,26 @@ def check_eligibility(candidate: RankCandidate, prefs: SellerPreferences) -> Eli
         )
 
     if any(c.get("field") == "Closing time" for c in candidate.result.get("meta", {}).get("conflicts", [])):
-        result.cautions.append(
-            "GeM and the original PDF show different deadlines. Check the latest amendment."
-        )
+        if "/R/" in candidate.bid_number:
+            result.cautions.append(
+                "The auction closes separately from the parent bid. Check the auction on GeM."
+            )
+        else:
+            result.cautions.append(
+                "GeM and the original PDF show different deadlines. Check the latest amendment."
+            )
     emd_required = _found(rules, "emd_required")
     emd_amount = _found(rules, "emd_amount")
-    if prefs.max_emd_inr is not None and emd_required is True and emd_amount is None:
+    schedules = [_found(rules, key) for key in rules if key.startswith("emd_schedule_")]
+    if schedules:
+        result.needs_confirmation = True
+        limit = prefs.max_emd_inr
+        if limit is not None and all(isinstance(v, int) and v > limit for v in schedules):
+            result.eligible = False
+            result.blockers.append("Every listed schedule exceeds your EMD limit.")
+        else:
+            result.cautions.append("Check the EMD for each schedule you plan to bid on.")
+    elif prefs.max_emd_inr is not None and emd_required is True and emd_amount is None:
         result.needs_confirmation = True
         result.cautions.append("EMD is required. Confirm the amount against your limit.")
     if (
@@ -335,7 +349,7 @@ def _summary_facts(candidate: RankCandidate, eligibility: Eligibility) -> dict[s
         ],
         "requirements": {
             key: {"value": rules[key]["value"], "evidence_ids": rules[key]["evidence_ids"]}
-            for key in _SUMMARY_RULES
+            for key in (*_SUMMARY_RULES, *(k for k in rules if k.startswith("emd_schedule_")))
             if key in rules and rules[key]["status"] == "found"
         },
         "cautions": eligibility.cautions,

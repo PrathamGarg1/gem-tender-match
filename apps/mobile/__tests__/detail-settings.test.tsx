@@ -157,6 +157,40 @@ function detail(overrides: Partial<TenderDetail> = {}): TenderDetail {
 }
 
 describe('tender detail', () => {
+  it('distinguishes the auction deadline and displays each schedule deposit separately', async () => {
+    const api = installApi();
+    const auction = 'GEM/2030/R/700001';
+    api.tender.mockResolvedValue(
+      detail({
+        summary: { ...summary(1), bid_number: auction },
+        conflicts: [
+          {
+            field: 'Closing time',
+            evidence_ids: ['E2'],
+            values: ['15 Jan 2030 on GeM', '12 Jan 2030 in the PDF'],
+          },
+        ],
+        requirements: [121300, 143550].map((amount, i) => ({
+          key: 'emd_schedule_' + (i + 1),
+          label: 'EMD for schedule ' + (i + 1),
+          value: String(amount),
+          normalized: amount,
+          unit: 'INR',
+          status: 'found' as const,
+          evidence_ids: ['E1'],
+        })),
+      }),
+    );
+    await renderRouter('./app', { initialUrl: '/tender/' + encodeURIComponent(auction) });
+    expect(await screen.findByText('Reverse auction')).toBeTruthy();
+    expect(screen.queryByText('Sources disagree')).toBeNull();
+    expect(screen.getByText(/auction and original bid have separate closing times/)).toBeTruthy();
+    expect(screen.getByText('EMD for schedule 1')).toBeTruthy();
+    expect(screen.getByText('₹1,21,300')).toBeTruthy();
+    expect(screen.getByText('EMD for schedule 2')).toBeTruthy();
+    expect(screen.getByText('₹1,43,550')).toBeTruthy();
+  });
+
   it('keeps an earlier revision out of current terms and contact details', async () => {
     const api = installApi();
     const previous = detail();

@@ -8,7 +8,10 @@ import { AppButton, AppText, Banner, Card } from './ui';
 export function requirementText(req: LabelledRequirement | null | undefined): string {
   if (!req || req.status === 'absent') return 'Not stated';
   if (req.status === 'conflict') return `Conflicting values: ${req.value ?? 'see detail'}`;
-  if (req.key === 'emd_amount' && typeof req.normalized === 'number')
+  if (
+    (req.key === 'emd_amount' || req.key.startsWith('emd_schedule_')) &&
+    typeof req.normalized === 'number'
+  )
     return formatInr(req.normalized);
   if (typeof req.normalized === 'boolean') return req.normalized ? 'Required' : 'Not required';
   if (req.key.includes('_relaxation') && typeof req.normalized === 'string') {

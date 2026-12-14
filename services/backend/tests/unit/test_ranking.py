@@ -550,3 +550,21 @@ def test_conflicting_totals_cannot_be_a_strong_match_and_boq_is_in_context() -> 
     assert not validate_ranking(
         {"recommendations": [entry("B1")]}, {"B1": c}, {"B1": summary}, {"B1": checks}, prefs, 70
     )[0].strong_match
+
+
+def test_schedule_limit_is_checked_without_implying_the_seller_chose_a_lot() -> None:
+    from app.jobs.service import JobService
+
+    c = candidate("B1", [rule("emd_schedule_1", 60000), rule("emd_schedule_2", 18000)])
+    assert not check_eligibility(c, SellerPreferences(max_emd_inr=15000)).eligible
+    prefs = SellerPreferences(max_emd_inr=20000)
+    checks = check_eligibility(c, prefs)
+    assert checks.eligible and checks.needs_confirmation and checks.cautions
+    summary = candidate_summary(c, checks)
+    assert summary["requirements"]["emd_schedule_1"]["value"] == "60000"
+    result = validate_ranking(
+        {"recommendations": [entry("B1")]}, {"B1": c}, {"B1": summary}, {"B1": checks}, prefs, 70
+    )[0]
+    assert not result.strong_match
+    shown = JobService._recommendation(c, result, prefs)
+    assert shown.emd and shown.emd.key == "emd_by_schedule" and shown.emd.normalized is None

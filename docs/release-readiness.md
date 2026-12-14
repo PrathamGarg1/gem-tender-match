@@ -4,7 +4,7 @@ Review date 14 December 2026. **Release candidate. Production acceptance is pend
 
 ## Local evidence
 
-- The complete backend suite exercises real local HTTP, a fake GeM service, model fixtures, document reads, text and OCR, search, authorization, job recovery, SQLite migrations, backups and restore. Coverage was 93% in the local full run. Use the CI run matching the branch commit for current counts.
+- The complete backend run passed 369 tests with no skips. It exercises real local HTTP, a fake GeM service, model fixtures, document reads, text and OCR, search, authorization, job recovery, SQLite migrations, backups and restore. Coverage was 93% in the local full run. Use the CI run matching the branch commit for current counts.
 - The TypeScript workspace checks include the shared API contract, design tokens, admin, seller app and both CDK stacks. Production and development templates synthesized offline.
 - Eight Chromium journeys covered seller search, shortlist, evidence, privacy, sign-in, admin publishing, pagination, small screens and both themes. The test login and AI responses are simulated.
 - The seller feed and dashboard reported 54 unique demo tenders on the same catalog version. A local synthetic 60,000-listing benchmark with 100 searches measured 29.2 ms median and 32.3 ms p95 using the pinned BGE embedder. These figures exclude mobile network time.
@@ -13,9 +13,13 @@ Review date 14 December 2026. **Release candidate. Production acceptance is pend
 
 ## Public document sample
 
-A read-only sample of 50 listings open when collected included 43 goods and seven service bids. The printed closing times extracted from the main PDFs matched a second text reader on all 50. Seventeen differed from the corresponding listing dates, including reverse auctions with earlier parent documents. Inspect current amendments before relying on the original PDF. The reader identified all 110 relevant GeM links selected by the PDF annotation cross-check. Link discovery is separate from successful download and OCR. Some attachments were unavailable or incomplete. No paid model inference ran in this sample.
+A read-only sample of 50 listings open when collected included 43 goods and seven service bids. The printed closing times extracted from the main PDFs matched a second text reader on all 50. Seventeen differed from the corresponding listing dates. Nine were reverse auctions whose PDFs described earlier parent bids. The other eight require checking the latest amendments. Two documents specified different deposits for different schedules. Schedule-specific amounts are listed separately and checked against the seller's limit. Inspect current amendments before relying on the original PDF. The reader identified all 110 relevant GeM links selected by the PDF annotation cross-check. Link discovery is separate from successful download and OCR. Some attachments were unavailable or incomplete. No paid model inference ran in this sample.
 
 A separate CSV check found 34 item rows adding to 13,889 units against a printed total of 14,139. The interface preserves both totals and excludes the bid from strong matches. The public sample is separate from the live model acceptance gates.
+
+## Cloud verification
+
+The [branch checks](https://github.com/PrathamGarg1/gem-tender-match/actions?query=branch%3Acodex%2Frelease-qa) run against GitHub-hosted runners. Confirm the commit SHA before using the result. The Python job runs unit and integration tests with Tesseract, a pinned embedding model and Litestream. The TypeScript job builds the shared packages and runs both end-to-end tests, including the generated API client, and the eight browser journeys. The image job builds an amd64 image and checks liveness. The target production image uses arm64 and needs a separate release check.
 
 ## Before release
 

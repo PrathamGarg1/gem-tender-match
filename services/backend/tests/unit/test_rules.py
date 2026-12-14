@@ -297,3 +297,41 @@ def test_scoped_relaxation_and_narrative_reference() -> None:
 def test_overflowing_number_cell_does_not_crash_reader() -> None:
     rules, _ = rules_for(["EMD Amount " + "9" * 400])
     assert rules["emd_amount"]["status"] == "absent"
+
+
+def test_schedule_deposits_keep_their_own_amounts_and_sources() -> None:
+    rules, conflicts = rules_for(
+        [
+            "Evaluation Method Group wise evaluation",
+            "EMD Detail",
+            "Schedule 1 water system /EMD 121300",
+            "Amount (In INR)",
+            "Schedule 2 /EMD Amount (In INR) 143550",
+            "ePBG Detail",
+            "Required No",
+            "Evaluation Method ( Group Wise Evaluation Method )",
+            "Contract will be awarded by schedule.",
+        ]
+    )
+    assert not conflicts
+    assert rules["emd_amount"]["status"] == rules["emd_required"]["status"] == "absent"
+    assert rules["emd_schedule_1"]["normalized"] == 121300
+    assert rules["emd_schedule_1"]["evidence_ids"] == ["E3", "E4"]
+    assert rules["emd_schedule_2"]["normalized"] == 143550
+    assert rules["emd_schedule_2"]["evidence_ids"] == ["E5"]
+    assert rules["epbg_required"]["normalized"] is False
+    assert rules["evaluation_method"]["value"] == "Group wise evaluation"
+
+
+def test_two_amounts_for_the_same_schedule_do_conflict() -> None:
+    fields, conflicts = rules_for(
+        [
+            "EMD Detail",
+            "Schedule 3 /EMD Amount (In INR) 60000",
+            "Schedule 3 /EMD Amount (In INR) 52500",
+        ]
+    )
+    assert fields["emd_schedule_3"]["normalized"] is None
+    assert conflicts == [
+        {"field": "emd_schedule_3", "values": ["60000", "52500"], "evidence_ids": ["E2", "E3"]}
+    ]
