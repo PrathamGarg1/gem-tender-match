@@ -299,8 +299,8 @@ def test_a_number_alone_is_not_support() -> None:
             ],
         )
     )
-    # "Pune" is not a known place for this tender, so only the delivery term is checked.
-    assert out.why == ["Delivery to Pune", "Delivery to the consignee in Nashik"]
+    # A city the document never names is not support, even when it is not in the place list.
+    assert out.why == ["Delivery to the consignee in Nashik"]
 
 
 def test_unsupported_blocker_becomes_a_generic_caution() -> None:
@@ -328,3 +328,148 @@ def test_summary_shows_the_text_of_cited_lines() -> None:
     }
     assert TENDER_EVIDENCE["E68"] in rank_user_prompt(prefs, [summary])
     assert "cite the line that contains the fact, not the item title" in RANK_SYSTEM_PROMPT
+
+
+def test_a_heading_does_not_support_a_negated_requirement() -> None:
+    prefs = SellerPreferences(capabilities="RO plants")
+    c = tender()
+    c.result["evidence"].append({"evidence_id": "E81", "text": "EMD Detail"})
+    elig = {"B1": check_eligibility(c, prefs)}
+    out = validate_ranking(
+        {
+            "best_three": [
+                entry(
+                    "B1",
+                    why=[
+                        {
+                            "text": "No EMD required, fitting the seller's financial limit.",
+                            "evidence_ids": ["E81"],
+                        },
+                        {"text": "No EMD is required", "evidence_ids": ["E68"]},
+                    ],
+                )
+            ]
+        },
+        {"B1": c},
+        {"B1": candidate_summary(c, elig["B1"])},
+        elig,
+        prefs,
+        70,
+    )
+    assert out[0].why == ["No EMD is required"]
+
+
+def test_a_payment_clause_does_not_prove_msme_eligibility() -> None:
+    prefs = SellerPreferences(capabilities="We manufacture sterile surgical gloves.", mse=True)
+    c = tender()
+    for evidence_id, text in {
+        "E86": "For MSME sellers, payments may be processed through a TReDS exchange in which the Buyer is",
+        "E87": "registered, subject to applicable policy and regulatory guidelines.",
+    }.items():
+        c.result["evidence"].append({"evidence_id": evidence_id, "text": text})
+    elig = {"B1": check_eligibility(c, prefs)}
+    out = validate_ranking(
+        {
+            "best_three": [
+                entry(
+                    "B1",
+                    why=[
+                        {
+                            "text": "Seller is an MSME and the tender does not restrict MSME participation.",
+                            "evidence_ids": ["E86", "E87"],
+                        }
+                    ],
+                )
+            ]
+        },
+        {"B1": c},
+        {"B1": candidate_summary(c, elig["B1"])},
+        elig,
+        prefs,
+        70,
+    )
+    assert out[0].why == []
+
+
+def test_seller_profile_words_still_need_a_cited_fact() -> None:
+    prefs = SellerPreferences(
+        capabilities="We supply and install CCTV cameras, cabling and installation services."
+    )
+    c = tender()
+    c.result["evidence"].append({"evidence_id": "E146", "text": "Bid."})
+    elig = {"B1": check_eligibility(c, prefs)}
+    out = validate_ranking(
+        {
+            "best_three": [
+                entry(
+                    "B1",
+                    why=[
+                        {
+                            "text": "Seller provides CCTV cameras, cabling and installation services.",
+                            "evidence_ids": ["E146"],
+                        },
+                        {
+                            "text": "Seller offers reverse osmosis plants and spare parts.",
+                            "evidence_ids": ["E89"],
+                        },
+                    ],
+                )
+            ]
+        },
+        {"B1": c},
+        {"B1": candidate_summary(c, elig["B1"])},
+        elig,
+        prefs,
+        70,
+    )
+    assert out[0].why == []
+
+
+def test_seller_limit_supports_a_number_the_document_does_not_repeat() -> None:
+    prefs = SellerPreferences(capabilities="RO plants", max_emd_inr=100000)
+    c = tender()
+    elig = {"B1": check_eligibility(c, prefs)}
+    out = validate_ranking(
+        {
+            "best_three": [
+                entry(
+                    "B1",
+                    why=[
+                        {
+                            "text": "EMD amount (50000) is below the seller's maximum INR 100,000.",
+                            "evidence_ids": ["E68"],
+                        }
+                    ],
+                )
+            ]
+        },
+        {"B1": c},
+        {"B1": candidate_summary(c, elig["B1"])},
+        elig,
+        prefs,
+        70,
+    )
+    # E68 says the EMD is not required; it does not state 50000, so the amount claim is dropped.
+    assert out[0].why == []
+    c.result["evidence"].append({"evidence_id": "E75", "text": "EMD Amount 24870"})
+    out = validate_ranking(
+        {
+            "best_three": [
+                entry(
+                    "B1",
+                    why=[
+                        {
+                            "text": "EMD amount (24870) is below the seller's maximum INR 100,000.",
+                            "evidence_ids": ["E75"],
+                        }
+                    ],
+                )
+            ]
+        },
+        {"B1": c},
+        {"B1": candidate_summary(c, elig["B1"])},
+        elig,
+        prefs,
+        70,
+    )
+    assert out[0].why == ["EMD amount (24870) is below the seller's maximum INR 100,000."]

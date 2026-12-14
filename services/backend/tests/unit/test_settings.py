@@ -27,6 +27,10 @@ def test_complete_production_configuration_is_accepted() -> None:
     assert make().app_env == "production"
 
 
+def test_gem_end_dates_are_ist_wall_clocks() -> None:
+    assert Settings(_env_file=None, app_env="test").gem_end_date_z_is_ist is True
+
+
 @pytest.mark.parametrize("missing", ["s3_bucket", "cognito_user_pool_id", "job_token_hmac_secret_arn"])
 def test_production_requires_deployed_resources(missing: str) -> None:
     with pytest.raises(ValidationError, match=missing):

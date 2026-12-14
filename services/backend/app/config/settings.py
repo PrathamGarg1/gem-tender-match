@@ -101,8 +101,10 @@ class Settings(BaseSettings):
     gem_read_timeout_s: float = 60.0
     gem_circuit_cooldown_s: int = 1800
     gem_extra_approved_hosts: str = ""
-    # Whether final_end_date_sort values ending in Z are IST wall-clock times. Verify at live Gate A.
-    gem_end_date_z_is_ist: bool = False
+    # GeM's final_end_date_sort values ending in Z are IST wall-clock times, confirmed
+    # against bid-document "Bid End Date/Time" lines on 13 Dec 2026. A catalog refresh
+    # is required before stored end_at values change.
+    gem_end_date_z_is_ist: bool = True
     # Test-only switch: allows http:// fake GeM servers on loopback.
     gem_allow_insecure_test_hosts: bool = False
 

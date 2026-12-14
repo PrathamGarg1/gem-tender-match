@@ -391,14 +391,129 @@ def _places(candidate: RankCandidate) -> set[str]:
     return names
 
 
-def claim_supported(
-    text: str, cited: list[str], evidence: dict[str, str], places: set[str], seller_numbers: set[float]
-) -> bool:
-    """Lexical check: every key number, term and place in the claim appears in a cited line.
+# Glue around a supported fact. Not included: nouns that can smuggle an unsupported fact
+# ("spare", "parts") and "required", which has to appear when the claim says a field is required.
+_CLAIM_STOP = frozenset(
+    {
+        "seller",
+        "sellers",
+        "your",
+        "with",
+        "from",
+        "that",
+        "this",
+        "have",
+        "has",
+        "been",
+        "will",
+        "only",
+        "also",
+        "than",
+        "then",
+        "into",
+        "over",
+        "under",
+        "within",
+        "below",
+        "above",
+        "limit",
+        "limits",
+        "maximum",
+        "meets",
+        "meet",
+        "matches",
+        "match",
+        "matching",
+        "provides",
+        "provide",
+        "fitting",
+        "financial",
+        "covered",
+        "location",
+        "unspecified",
+        "aligns",
+        "aligned",
+        "aligning",
+        "product",
+        "products",
+        "range",
+        "system",
+        "systems",
+        "well",
+        "less",
+        "more",
+        "does",
+        "supply",
+        "supplies",
+        "supplying",
+        "capability",
+        "capabilities",
+        "service",
+        "services",
+        "state",
+        "states",
+        "amount",
+        "tender",
+        "which",
+        "their",
+        "there",
+        "these",
+        "those",
+        "such",
+        "when",
+        "where",
+        "while",
+        "after",
+        "before",
+        "about",
+        "being",
+        "other",
+        "item",
+        "items",
+        "needs",
+        "need",
+        "year",
+        "years",
+        "days",
+        "day",
+    }
+)
+_NEGATED_REQUIREMENT = re.compile(
+    r"\b(?:no|not|without)\b(?:\W+\w+){0,5}\W+\b(?:emd|e-?pbg|earnest|performance)\b"
+    r"|\b(?:emd|e-?pbg|earnest|performance)\b(?:\W+\w+){0,6}\W+\b(?:no|not|without|exempt|waived|nil)\b",
+    re.IGNORECASE,
+)
+_NEGATION_IN_LINE = re.compile(r"\b(?:no|not|without|exempt|exempted|waived|waiver|nil)\b", re.IGNORECASE)
+_CONTENT_WORD = re.compile(r"[a-z][a-z-]{3,}")
 
-    Numbers may also come from the seller's own profile. A claim with none of these must still
-    cite at least one line. This is deliberately strict: a "1" in "1 pieces" cannot support
-    "1 year experience", because the cited line must also say "experience".
+
+def _content_words(text: str) -> list[str]:
+    return [word for word in _CONTENT_WORD.findall(text) if word not in _CLAIM_STOP]
+
+
+def _present(word: str, text: str) -> bool:
+    forms = {word, word[:-1] if word.endswith("s") and len(word) > 4 else word + "s"}
+    if any(re.search(rf"(?<![a-z]){re.escape(form)}(?![a-z])", text) for form in forms):
+        return True
+    return len(word) >= 6 and re.search(rf"(?<![a-z]){re.escape(word[:6])}", text) is not None
+
+
+def claim_supported(
+    text: str,
+    cited: list[str],
+    evidence: dict[str, str],
+    places: set[str],
+    seller_numbers: set[float],
+    seller_text: str = "",
+) -> bool:
+    """Lexical check: cited lines must contain the claim's facts.
+
+    Numbers may also come from the seller's own profile, and so may words that describe
+    the seller rather than the tender. A cited line still has to share at least one of the
+    claim's content words, so a label such as "Bid." cannot support a sentence about cameras.
+    "No EMD" is not supported by an "EMD Detail" heading that never says no.
+    A "1" in "1 pieces" cannot support "1 year experience", because the cited line must
+    also say "experience".
     """
     lines = [evidence[i] for i in cited if i in evidence]
     if not lines:
@@ -408,13 +523,33 @@ def claim_supported(
     for number in numbers_in(text):
         if number not in numbers_in(joined) and number not in seller_numbers:
             return False
-    for claim_re, cited_re in _KEY_TERMS_RE.values():
+    matched_terms: set[str] = set()
+    for name, (claim_re, cited_re) in _KEY_TERMS_RE.items():
         if claim_re.search(lowered) and not cited_re.search(joined):
             return False
+        if claim_re.search(lowered) and cited_re.search(joined):
+            matched_terms.add(name)
     joined_places = re.sub(r"\s+", " ", joined).replace("&", "and")
-    return all(
-        not _contains_phrase(lowered, place) or _contains_phrase(joined_places, place) for place in places
-    )
+    if any(
+        _contains_phrase(lowered, place) and not _contains_phrase(joined_places, place) for place in places
+    ):
+        return False
+    if _NEGATED_REQUIREMENT.search(lowered) and not _NEGATION_IN_LINE.search(joined):
+        return False
+    words = _content_words(lowered)
+    if not words:
+        return True
+    seller = seller_text.lower()
+
+    def known(word: str, text: str) -> bool:
+        if _present(word, text):
+            return True
+        # "delivery" is supported by a consignee line; the key-term pair already checked that.
+        return any(word.startswith(term) or term.startswith(word[:5]) for term in matched_terms)
+
+    if any(not known(word, joined) and not _present(word, seller) for word in words):
+        return False
+    return any(known(word, joined) for word in words)
 
 
 def _claim(value: Any, fallback_ids: list[str], valid_ids: set[str]) -> tuple[str | None, list[str]]:
@@ -447,6 +582,7 @@ def validate_ranking(
     match. The returned evidence_ids are exactly the IDs that support a kept claim.
     """
     seller_numbers = numbers_in(prefs.model_dump_json())
+    seller_text = f"{prefs.capabilities} {' '.join(prefs.service_states)}"
     out: list[RankedEntry] = []
     seen: set[str] = set()
     entries = raw.get("best_three")
@@ -481,11 +617,12 @@ def validate_ranking(
             valid_ids: set[str] = valid_ids,
             evidence: dict[str, str] = evidence,
             places: set[str] = places,
+            seller_text: str = seller_text,
         ) -> tuple[str | None, list[str], bool]:
             text, ids = _claim(value, entry_ids, valid_ids)
             if text is None or _RANK_PRICE.search(text):
                 return None, [], False
-            return text, ids, claim_supported(text, ids, evidence, places, seller_numbers)
+            return text, ids, claim_supported(text, ids, evidence, places, seller_numbers, seller_text)
 
         claims: list[RankedClaim] = []
         headline, headline_ids, headline_ok = check(entry.get("headline"))

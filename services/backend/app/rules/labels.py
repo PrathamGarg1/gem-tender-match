@@ -218,6 +218,14 @@ _ANY_LABEL = re.compile(
     re.IGNORECASE,
 )
 _TRAILING_QUALIFIER = re.compile(r"^\s*(?:\([^)]{0,40}\))?\s*[:.\-–]*\s*")
+# GeM's standard option clause mentions "delivery period" and "30 days" but is not the
+# labelled delivery period. "percentage of total / quantity" is the L1 split clause, not
+# the Total Quantity field.
+_OPTION_CLAUSE = re.compile(
+    r"option clause|additional time equals|original delivery period|exercising the option",
+    re.IGNORECASE,
+)
+_OF_TOTAL = re.compile(r"\bof\s+$", re.IGNORECASE)
 
 
 def _remainder(text: str, end: int) -> str:
@@ -239,17 +247,25 @@ def _match_at(rule: Rule, lines: list[EvidenceLine], i: int) -> Match | None:
     text = lines[i].text
     m = rule.pattern.search(text)
     consumed = i
+    searched = text
+    found = m
     if m is None and i + 1 < len(lines):
         joined = f"{text} {lines[i + 1].text}"
         m2 = rule.pattern.search(joined)
         if m2 is None or m2.start() >= len(text) or m2.end() <= len(text) + 1:
             return None
         consumed = i + 1
+        searched = joined
+        found = m2
         rest = _remainder(lines[i + 1].text, m2.end() - len(text) - 1)
     elif m is None:
         return None
     else:
         rest = _remainder(text, m.end())
+    if found is None:
+        return None
+    if rule.key == "total_quantity" and _OF_TOTAL.search(searched[: found.start()]):
+        return None
 
     ids = [lines[k].evidence_id for k in range(i, consumed + 1)]
     value_parts: list[str] = []
@@ -272,6 +288,8 @@ def _match_at(rule: Rule, lines: list[EvidenceLine], i: int) -> Match | None:
         return None
     normalized, unit = rule.parser(value)
     if normalized is None and rule.parser is not parse_text:
+        return None
+    if rule.key == "delivery_days" and _OPTION_CLAUSE.search(f"{searched[found.start() :]} {value}"):
         return None
     return Match(value=value[:500], normalized=normalized, unit=unit, evidence_ids=ids)
 

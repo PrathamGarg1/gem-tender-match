@@ -152,6 +152,41 @@ def test_absent_labels_never_guess() -> None:
     assert rules["epbg_percentage"]["normalized"] == 5
 
 
+def test_option_clause_is_not_a_delivery_period() -> None:
+    rules, conflicts = rules_for(
+        [
+            "Delivery Period (in days) 45",
+            "minimum of 30 days. If the original delivery period is less than 30 days, the additional time equals the",
+            "delivery period while exercising the option clause. Bidders must comply with these terms.",
+            "2. Buyer Added Bid Specific ATC",
+        ]
+    )
+    assert rules["delivery_days"]["status"] == "found"
+    assert rules["delivery_days"]["normalized"] == 45
+    assert conflicts == []
+    rules, _ = rules_for(
+        [
+            "If the original delivery period is less than 30 days, the additional time equals the",
+            "delivery period while exercising the option clause.",
+            "2. Scope of Supply",
+        ]
+    )
+    assert rules["delivery_days"]["status"] == "absent"
+
+
+def test_percentage_of_total_quantity_is_not_a_second_quantity() -> None:
+    rules, conflicts = rules_for(
+        [
+            "कुल मात्रा/Total Quantity 2",
+            "opportunity to match L-1 price and contract will be awarded for 25% (selected by Buyer) percentage of total",
+            "quantity. The buyers are advised to refer the OM_No.1_4_2021_PPD_dated_18.05.2023 for compliance of",
+        ]
+    )
+    assert rules["total_quantity"]["status"] == "found"
+    assert rules["total_quantity"]["normalized"] == 2
+    assert all(conflict["field"] != "total_quantity" for conflict in conflicts)
+
+
 def test_conflicting_labelled_values() -> None:
     rules, conflicts = rules_for(["Total Quantity", "2", "Some text", "Total Quantity", "4"])
     assert rules["total_quantity"]["status"] == "conflict"
