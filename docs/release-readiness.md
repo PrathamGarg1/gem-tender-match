@@ -2,6 +2,19 @@
 
 Review date 14 December 2026. **Release candidate. Production acceptance is pending.**
 
+## Preview on a phone
+
+These captures come from the local browser tests. They use fictional bids, a simulated model and an isolated catalog. The scores illustrate the layout. They do not measure real model performance.
+
+[Seller home](screens/seller-home.webp) · [Shortlist](screens/seller-matches.webp) · [Source details](screens/seller-detail.webp) · [Admin dashboard](screens/admin-dashboard.webp)
+
+| Find tenders | Check the shortlist | Inspect a tender |
+| --- | --- | --- |
+| ![Open bids and search](screens/seller-home.webp) | ![Shortlisted bids with cited reasons](screens/seller-matches.webp) | ![Bid details and original PDF link](screens/seller-detail.webp) |
+
+![Admin dashboard, catalog version and open counts](screens/admin-dashboard.webp)
+![Catalog publication stages and most recent run](screens/admin-history.webp)
+
 ## Local evidence
 
 - The complete backend run passed 369 tests with no skips. It exercises real local HTTP, a fake GeM service, model fixtures, document reads, text and OCR, search, authorization, job recovery, SQLite migrations, backups and restore. Coverage was 93% in the local full run. Use the CI run matching the branch commit for current counts.
