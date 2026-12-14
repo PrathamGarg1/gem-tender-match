@@ -1,6 +1,6 @@
 """Serves the compiled admin dashboard under /admin/ with strict security headers.
 
-The dashboard and its API are open. These files contain no secrets.
+Only public SPA settings are served here. Deployed admin API routes require an admin access token.
 """
 
 from __future__ import annotations
@@ -27,6 +27,8 @@ _CONTENT_TYPES = {
 
 def admin_headers(settings: Settings) -> dict[str, str]:
     connect = "'self'"
+    if not settings.is_local and settings.cognito_domain:
+        connect += f" https://{settings.cognito_domain}"
     headers = {
         "Content-Security-Policy": (
             "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
@@ -50,7 +52,11 @@ def build_router(static_dir: Path | None) -> APIRouter:
     def admin_config(container: Container = Depends(get_container)) -> JSONResponse:
         s = container.settings
         return JSONResponse(
-            {"cognitoDomain": s.cognito_domain or "", "clientId": s.cognito_app_client_id or ""},
+            {
+                "authRequired": not s.is_local,
+                "cognitoDomain": s.cognito_domain or "",
+                "clientId": s.cognito_app_client_id or "",
+            },
             headers={**admin_headers(s), "Cache-Control": "no-store"},
         )
 

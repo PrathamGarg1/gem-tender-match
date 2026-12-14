@@ -5,7 +5,7 @@ MODEL_DIR ?= .local/models/bge-small-en-v1.5
 
 .PHONY: help install fetch-model backend-format backend-lint backend-typecheck backend-test \
 	openapi openapi-check ts-build ts-test ts-lint ts-typecheck cdk-synth cdk-test e2e \
-	test lint run-local fake-gem
+	test lint run-local preview fake-gem
 
 help:
 	@grep -E '^[a-z-]+:' Makefile | cut -d: -f1
@@ -63,13 +63,16 @@ cdk-test:
 	pnpm --filter @onbusiness/cdk run test
 
 e2e: ts-build
-	$(UV) run pytest -q ../../tests/e2e
+	$(UV) run pytest -c pyproject.toml -q ../../tests/e2e
 
 lint: backend-lint ts-lint
 test: backend-test ts-test
 
 run-local:
 	bash scripts/local/run_local.sh
+
+preview:
+	SELLER_PREVIEW=1 bash scripts/local/run_local.sh
 
 fake-gem:
 	$(UV) run python ../../scripts/local/run_fake_gem.py

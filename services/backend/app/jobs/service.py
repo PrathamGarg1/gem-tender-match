@@ -10,17 +10,21 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 import uuid
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from app.ai.bedrock import ModelError
 from app.ai.extraction import run_extraction
 from app.ai.ranking import (
+    MAX_RECOMMENDATIONS,
     RANK_SYSTEM_PROMPT,
     RankCandidate,
+    RankedEntry,
     candidate_summary,
     check_eligibility,
+    pack_summaries,
     rank_user_prompt,
     validate_ranking,
 )
@@ -30,9 +34,9 @@ from app.api.models import (
     AnalysisJob,
     AnalysisJobStart,
     AnalysisJobStatus,
-    BestThreeResponse,
     LabelledRequirement,
     RankedClaim,
+    RankingResponse,
     Recommendation,
     SearchRequest,
     SearchResponse,
@@ -40,9 +44,9 @@ from app.api.models import (
 )
 from app.db.database import get_setting, iso, parse_iso, utcnow
 from app.db.tenders import candidate_from_row
-from app.jobs.detail import read_result
+from app.jobs.detail import read_result, with_listing_checks
 from app.jobs.leases import WorkQueue
-from app.jobs.reads import TenderReadService
+from app.jobs.reads import MeteredModel, TenderReadService
 from app.jobs.states import RANKABLE_STATES, TERMINAL_STATES, ReadState, public_status
 from app.privacy.crypto import new_job_token
 
@@ -64,7 +68,11 @@ class JobService:
         self.reads = reads
         self.queue = queue
         self._active_by_ip: dict[str, set[str]] = {}
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._ranking: set[str] = set()
+        # A phone may lose the HTTP response after the model has finished. Keep
+        # one short-lived result per job in RAM. No profile or ranking goes to disk.
+        self._recent_ranks: dict[str, tuple[float, str, list[Recommendation]]] = {}
 
     # Creation -----------------------------------------------------------------
 
@@ -77,7 +85,7 @@ class JobService:
         with self.c.db.read() as conn:
             rows = conn.execute(
                 f"SELECT job_id FROM analysis_jobs WHERE job_id IN ({placeholders}) "
-                "AND status IN ('processing', 'batch_ready') AND expires_at > ?",
+                "AND status = 'processing' AND expires_at > ?",
                 (*ids, iso(utcnow())),
             ).fetchall()
         alive = {r["job_id"] for r in rows}
@@ -86,6 +94,15 @@ class JobService:
             if not alive:
                 del self._active_by_ip[ip_key]
         return len(alive)
+
+    def _release_active(self, job_ids: set[str]) -> None:
+        # Call only AFTER committing the job status. Admission takes the lock
+        # before writing to SQLite, so waiting on it inside a write would deadlock.
+        with self._lock:
+            for ip_key, active in list(self._active_by_ip.items()):
+                active.difference_update(job_ids)
+                if not active:
+                    del self._active_by_ip[ip_key]
 
     def _check_limits(self, ip_key: str) -> None:
         s = self.c.settings
@@ -118,7 +135,6 @@ class JobService:
         if replay is not None:
             return replay
 
-        self._check_limits(ip_key)
         result = self.c.search.search(body.query, body.limit)
         candidates = [candidate_from_row(h.row, h.hybrid_score, h.read_state) for h in result.hits]
         if not candidates:
@@ -135,44 +151,51 @@ class JobService:
         job_id = str(uuid.uuid4())
         token = new_job_token()
         batch_end = min(s.batch_size, len(candidates), s.max_candidates_per_job)
-        with self.c.db.write() as conn:
-            existing = conn.execute(
-                "SELECT 1 FROM idempotency_keys WHERE endpoint_scope = ? AND key_digest = ? AND expires_at > ?",
-                (SEARCH_SCOPE, key_digest, iso(now)),
-            ).fetchone()
-            if existing is not None:
-                raise ApiException(
-                    409, "idempotency_in_progress", "This request is already being processed.", retryable=True
-                )
-            conn.execute(
-                "INSERT INTO analysis_jobs (job_id, job_token_digest, status, current_batch_start, current_batch_end, "
-                "next_candidate_index, max_candidates, total_candidates, created_at, expires_at) "
-                "VALUES (?, ?, 'processing', 1, ?, ?, 30, ?, ?, ?)",
-                (
-                    job_id,
-                    hasher.job_token_digest(token),
-                    batch_end,
-                    batch_end + 1,
-                    len(candidates),
-                    iso(now),
-                    iso(expires),
-                ),
-            )
-            conn.executemany(
-                "INSERT INTO analysis_job_candidates (job_id, bid_number, search_position, hybrid_score, state) "
-                "VALUES (?, ?, ?, ?, ?)",
-                [
-                    (job_id, c.bid_number, n, c.hybrid_score, c.read_status.value)
-                    for n, c in enumerate(candidates, 1)
-                ],
-            )
-            conn.execute(
-                "INSERT INTO idempotency_keys (key_digest, endpoint_scope, request_hmac_digest, status, "
-                "result_reference, response_code, created_at, expires_at) VALUES (?, ?, ?, 'completed', ?, 200, ?, ?)",
-                (key_digest, SEARCH_SCOPE, request_digest, job_id, iso(now), iso(expires)),
-            )
-        self.c.limiters.analysis.check(ip_key, consume=True)
+        # Search can run in parallel, but admission and registration of the
+        # active job must be atomic across FastAPI request threads.
         with self._lock:
+            self._check_limits(ip_key)
+            with self.c.db.write() as conn:
+                existing = conn.execute(
+                    "SELECT 1 FROM idempotency_keys WHERE endpoint_scope = ? AND key_digest = ? AND expires_at > ?",
+                    (SEARCH_SCOPE, key_digest, iso(now)),
+                ).fetchone()
+                if existing is not None:
+                    raise ApiException(
+                        409,
+                        "idempotency_in_progress",
+                        "This request is already being processed.",
+                        retryable=True,
+                    )
+                conn.execute(
+                    "INSERT INTO analysis_jobs (job_id, job_token_digest, status, current_batch_start, current_batch_end, "
+                    "next_candidate_index, max_candidates, total_candidates, created_at, expires_at) "
+                    "VALUES (?, ?, 'processing', 1, ?, ?, ?, ?, ?, ?)",
+                    (
+                        job_id,
+                        hasher.job_token_digest(token),
+                        batch_end,
+                        batch_end + 1,
+                        s.max_candidates_per_job,
+                        len(candidates),
+                        iso(now),
+                        iso(expires),
+                    ),
+                )
+                conn.executemany(
+                    "INSERT INTO analysis_job_candidates (job_id, bid_number, search_position, hybrid_score, state) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    [
+                        (job_id, c.bid_number, n, c.hybrid_score, c.read_status.value)
+                        for n, c in enumerate(candidates, 1)
+                    ],
+                )
+                conn.execute(
+                    "INSERT INTO idempotency_keys (key_digest, endpoint_scope, request_hmac_digest, status, "
+                    "result_reference, response_code, created_at, expires_at) VALUES (?, ?, ?, 'completed', ?, 200, ?, ?)",
+                    (key_digest, SEARCH_SCOPE, request_digest, job_id, iso(now), iso(expires)),
+                )
+            self.c.limiters.analysis.check(ip_key, consume=True)
             self._active_by_ip.setdefault(ip_key, set()).add(job_id)
 
         self._queue_batch(job_id, 1, batch_end)
@@ -216,7 +239,7 @@ class JobService:
                 (self.c.hasher.job_token_digest(token), job["job_id"]),
             )
             rows = conn.execute(
-                "SELECT c.hybrid_score, c.bid_number, t.*, r.state AS read_state FROM analysis_job_candidates c "
+                "SELECT c.hybrid_score, c.bid_number, t.*, CASE WHEN t.listing_revision = r.listing_revision THEN r.state END AS read_state FROM analysis_job_candidates c "
                 "JOIN tenders t ON t.bid_number = c.bid_number LEFT JOIN tender_reads r ON r.bid_number = c.bid_number "
                 "WHERE c.job_id = ? ORDER BY c.search_position",
                 (job["job_id"],),
@@ -244,8 +267,9 @@ class JobService:
             rows = conn.execute(
                 "SELECT c.bid_number, t.listing_revision FROM analysis_job_candidates c "
                 "JOIN tenders t ON t.bid_number = c.bid_number "
-                "WHERE c.job_id = ? AND c.search_position BETWEEN ? AND ? ORDER BY c.search_position",
-                (job_id, start, end),
+                "WHERE c.job_id = ? AND c.search_position BETWEEN ? AND ? "
+                "AND t.is_open = 1 AND (t.end_at IS NULL OR t.end_at > ?) ORDER BY c.search_position",
+                (job_id, start, end, now),
             ).fetchall()
         for row in rows:
             bid = row["bid_number"]
@@ -263,13 +287,15 @@ class JobService:
     def _candidate_states(self, conn: Any, job_id: str) -> list[Any]:
         return list(
             conn.execute(
-                "SELECT c.bid_number, c.search_position, c.hybrid_score, c.state AS stored_state, c.ready_at, "
-                "t.title, t.category, t.quantity, t.end_at, t.listing_revision AS current_revision, "
+                "SELECT c.bid_number, c.search_position, c.hybrid_score, c.state AS stored_state, c.ready_at, c.queued_at, "
+                "t.title, t.category, t.quantity, t.end_at, "
+                "(t.is_open = 1 AND (t.end_at IS NULL OR t.end_at > ?)) AS is_open, "
+                "t.listing_revision AS current_revision, "
                 "r.state AS read_state, r.listing_revision AS read_revision "
                 "FROM analysis_job_candidates c JOIN tenders t ON t.bid_number = c.bid_number "
                 "LEFT JOIN tender_reads r ON r.bid_number = c.bid_number "
                 "WHERE c.job_id = ? ORDER BY c.search_position",
-                (job_id,),
+                (iso(utcnow()), job_id),
             ).fetchall()
         )
 
@@ -303,12 +329,17 @@ class JobService:
                 for r in rows
                 if job["current_batch_start"] <= r["search_position"] <= job["current_batch_end"]
             ]
-            if job["status"] == "processing" and batch and all(self._terminal(r) for r in batch):
+            if (
+                job["status"] == "processing"
+                and batch
+                and all(not r["is_open"] or (r["queued_at"] and self._terminal(r)) for r in batch)
+            ):
                 conn.execute("UPDATE analysis_jobs SET status = 'batch_ready' WHERE job_id = ?", (job_id,))
                 changed = became_ready = True
             if changed:
                 conn.execute("UPDATE analysis_jobs SET event_seq = event_seq + 1 WHERE job_id = ?", (job_id,))
         if became_ready:
+            self._release_active({job_id})
             log.info("analysis batch ready", extra={"job_id": job_id})
             notifications = self.c.notifications
             if notifications is not None:
@@ -353,7 +384,7 @@ class JobService:
             job = conn.execute("SELECT * FROM analysis_jobs WHERE job_id = ?", (job_id,)).fetchone()
             rows = self._candidate_states(conn, job_id)
         start, end = job["current_batch_start"], job["current_batch_end"]
-        processed = [r for r in rows if r["search_position"] <= end and self._terminal(r)]
+        processed = [r for r in rows if r["search_position"] <= end and r["is_open"] and self._terminal(r)]
         return AnalysisJob(
             job_id=job_id,
             status=AnalysisJobStatus(job["status"]),
@@ -364,6 +395,7 @@ class JobService:
             max_candidates=job["max_candidates"],
             total_candidates=job["total_candidates"],
             expires_at=parse_iso(job["expires_at"]),
+            accepts_search_intent=True,
             candidates=[
                 AnalysisCandidate(
                     bid_number=r["bid_number"],
@@ -374,6 +406,8 @@ class JobService:
                         r["read_state"] if r["read_revision"] == r["current_revision"] else None
                     ),
                     in_current_batch=start <= r["search_position"] <= end,
+                    is_open=bool(r["is_open"]),
+                    listing_revision=r["current_revision"],
                 )
                 for r in rows
             ],
@@ -420,8 +454,9 @@ class JobService:
                 "SELECT c.bid_number, c.search_position, c.hybrid_score, t.title, t.category, t.quantity, t.end_at, "
                 "t.listing_revision AS current_revision, r.* FROM analysis_job_candidates c "
                 "JOIN tenders t ON t.bid_number = c.bid_number JOIN tender_reads r ON r.bid_number = c.bid_number "
-                "WHERE c.job_id = ? AND c.search_position <= ? ORDER BY c.search_position",
-                (job_id, end),
+                "WHERE c.job_id = ? AND c.search_position <= ? AND t.is_open = 1 "
+                "AND (t.end_at IS NULL OR t.end_at > ?) ORDER BY c.search_position",
+                (job_id, end, iso(utcnow())),
             ).fetchall()
         out = []
         for row in rows:
@@ -437,17 +472,28 @@ class JobService:
                     search_position=row["search_position"],
                     hybrid_score=row["hybrid_score"],
                     state=row["state"],
-                    result=read_result(row),
+                    result=with_listing_checks(read_result(row), row["end_at"]),
                 )
             )
         return out
 
-    async def rank(self, job_id: str, token: str | None, prefs: SellerPreferences) -> BestThreeResponse:
+    async def rank(self, job_id: str, token: str | None, prefs: SellerPreferences) -> RankingResponse:
+        # A second mobile poll must not spend tokens on the same in-flight
+        # ranking, or complete a different batch while the first request expands.
         job = self.authorize(job_id, token)
-        if job["status"] == "processing":
+        if job["status"] == "processing" or job_id in self._ranking:
             raise rate_limited(
                 "batch_not_ready", BATCH_NOT_READY_RETRY_S, "The analysis batch is still running.", status=409
             )
+        self._ranking.add(job_id)
+        try:
+            response = await self._rank(job_id, job, prefs)
+            self.authorize(job_id, token)
+            return response
+        finally:
+            self._ranking.discard(job_id)
+
+    async def _rank(self, job_id: str, job: Any, prefs: SellerPreferences) -> RankingResponse:
         self._consume_rank_call(job_id)
         end = job["current_batch_end"]
         candidates = self._rank_candidates(job_id, end)
@@ -456,18 +502,35 @@ class JobService:
         eligibility = {c.bid_number: check_eligibility(c, prefs) for c in candidates}
         eligible = [c for c in candidates if eligibility[c.bid_number].eligible]
         ranked: list[Recommendation] = []
+        method: Literal["ai", "rules"] = "ai"
         if eligible:
-            ranked = await self._model_rank(eligible, eligibility, prefs)
+            try:
+                ranked = await self._model_rank(job_id, eligible, eligibility, prefs)
+            except ApiException as exc:
+                if exc.error.code not in {"ranking_unavailable", "daily_ai_budget_reached"}:
+                    raise
+                method = "rules"
+                ranked = [
+                    self._rules_recommendation(c, eligibility[c.bid_number].cautions, prefs)
+                    for c in eligible[:MAX_RECOMMENDATIONS]
+                ]
+            # Document reads and even the catalog can change while Bedrock
+            # responds. Never return a closed tender or evidence for an old revision.
+            current = {c.bid_number: c for c in self._rank_candidates(job_id, end)}
+            original = {c.bid_number: c for c in eligible}
+            ranked = [r for r in ranked if current.get(r.bid_number) == original[r.bid_number]]
 
         strong = sum(1 for r in ranked if r.strong_match)
         total = job["total_candidates"]
         cap = min(job["max_candidates"], total)
-        if strong < 3 and end < cap:
+        if strong < MAX_RECOMMENDATIONS and end < cap and job["status"] == "batch_ready":
             expanded = self._expand(job_id, end, cap)
             if expanded is not None:
-                return BestThreeResponse(
+                return RankingResponse(
                     status="expanding",
-                    best_three=ranked,
+                    recommendations=ranked,
+                    ranking_method=method,
+                    best_three=ranked[:3],
                     processed_candidates=processed,
                     next_batch_start=expanded[0],
                     next_batch_end=expanded[1],
@@ -479,9 +542,11 @@ class JobService:
                 "event_seq = event_seq + 1 WHERE job_id = ? AND status = 'batch_ready'",
                 (iso(utcnow()), job_id),
             )
-        return BestThreeResponse(
+        return RankingResponse(
             status="complete",
-            best_three=ranked,
+            recommendations=ranked,
+            ranking_method=method,
+            best_three=ranked[:3],
             processed_candidates=processed,
             more_candidates_available=total > end,
         )
@@ -503,7 +568,11 @@ class JobService:
         return start, new_end
 
     async def _model_rank(
-        self, eligible: list[RankCandidate], eligibility: dict[str, Any], prefs: SellerPreferences
+        self,
+        job_id: str,
+        eligible: list[RankCandidate],
+        eligibility: dict[str, Any],
+        prefs: SellerPreferences,
     ) -> list[Recommendation]:
         if self.c.model is None:
             raise ApiException(
@@ -513,15 +582,38 @@ class JobService:
                 retryable=True,
                 retry_after_seconds=30,
             )
-        if self.reads.budget_exhausted():
-            raise rate_limited(
-                "daily_ai_budget_reached", 3600, "Analysis is paused for today. Please try again later."
-            )
-        summaries = {c.bid_number: candidate_summary(c, eligibility[c.bid_number]) for c in eligible}
-        prompt = rank_user_prompt(prefs, list(summaries.values()))
+        packed = pack_summaries([candidate_summary(c, eligibility[c.bid_number]) for c in eligible])
+        summaries = {s["bid_number"]: s for s in packed}
+        prompt = rank_user_prompt(prefs, packed)
+        signature = self.c.hasher.request_digest(
+            "rank-retry",
+            {
+                "model": self.c.model.model_id,
+                "input": prompt,
+                "revisions": [
+                    (
+                        c.bid_number,
+                        c.state,
+                        c.result.get("listing_revision"),
+                        c.result.get("checked_at"),
+                        c.result.get("model_input_truncated"),
+                        c.result.get("meta", {}).get("source_incomplete"),
+                        c.result.get("meta", {}).get("conflicts"),
+                    )
+                    for c in eligible
+                ],
+            },
+        )
+        now = time.monotonic()
+        hit = self._recent_ranks.get(job_id)
+        if hit and hit[0] > now and hit[1] == signature:
+            return hit[2]
         try:
             run = await run_extraction(
-                self.c.model, RANK_SYSTEM_PROMPT, prompt, self.c.settings.bedrock_rank_max_tokens
+                MeteredModel(self.reads, self.c.model),
+                RANK_SYSTEM_PROMPT,
+                prompt,
+                self.c.settings.bedrock_rank_max_tokens,
             )
         except ModelError as exc:
             raise ApiException(
@@ -531,7 +623,6 @@ class JobService:
                 retryable=True,
                 retry_after_seconds=5,
             ) from exc
-        self.reads.record_usage(run)
         if run.raw is None:
             raise ApiException(
                 503,
@@ -544,10 +635,34 @@ class JobService:
         entries = validate_ranking(
             run.raw, by_bid, summaries, eligibility, prefs, self.c.settings.strong_match_min_score
         )
-        return [self._recommendation(by_bid[e.bid_number], e) for e in entries]
+        if not entries and run.raw.get("recommendations", run.raw.get("best_three")) != []:
+            raise ApiException(503, "ranking_unavailable", "Ranking could not be validated.")
+        result = [self._recommendation(by_bid[e.bid_number], e, prefs) for e in entries]
+        if len(self._recent_ranks) >= 128 and job_id not in self._recent_ranks:
+            self._recent_ranks.pop(next(iter(self._recent_ranks)))
+        self._recent_ranks[job_id] = (time.monotonic() + 300, signature, result)
+        return result
+
+    def _rules_recommendation(
+        self, candidate: RankCandidate, cautions: list[str], prefs: SellerPreferences
+    ) -> Recommendation:
+        """AI unavailable. Keep the original search order and show explicit limits."""
+        entry = RankedEntry(
+            bid_number=candidate.bid_number,
+            fit_score=round(candidate.hybrid_score * 100),
+            strong_match=False,
+            headline=candidate.title,
+            why=[],
+            blockers=[],
+            cautions=cautions,
+            evidence_ids=[],
+        )
+        return self._recommendation(candidate, entry, prefs)
 
     @staticmethod
-    def _recommendation(candidate: RankCandidate, entry: Any) -> Recommendation:
+    def _recommendation(
+        candidate: RankCandidate, entry: RankedEntry, prefs: SellerPreferences
+    ) -> Recommendation:
         rules = candidate.rules
 
         def req(*keys: str) -> LabelledRequirement | None:
@@ -557,16 +672,43 @@ class JobService:
                     return LabelledRequirement(**rule)
             return None
 
+        claims = [RankedClaim.model_validate(vars(c)) for c in entry.claims]
+        reasons = list(entry.why)
+        if not reasons:
+            # No invented score explanation. Derive facts from successfully parsed
+            # source fields when the model supplied no verifiable reasons.
+            valid = candidate.evidence_ids
+            for key, limit, template in (
+                ("emd_amount", prefs.max_emd_inr, "The ₹{:,} deposit is within your EMD limit."),
+                ("min_turnover_lakh", prefs.turnover_lakh, "Your turnover meets the ₹{:g} lakh minimum."),
+                ("experience_years", prefs.experience_years, "You meet the {:g}-year experience minimum."),
+            ):
+                rule = rules.get(key, {})
+                amount = rule.get("normalized")
+                ids = [i for i in rule.get("evidence_ids", []) if i in valid]
+                if (
+                    limit is not None
+                    and rule.get("status") == "found"
+                    and ids
+                    and isinstance(amount, int | float)
+                    and not isinstance(amount, bool)
+                    and amount <= limit
+                ):
+                    text = template.format(amount)
+                    reasons.append(text)
+                    claims.append(RankedClaim(kind="why", text=text, evidence_ids=ids))
+            if not reasons and candidate.quantity:
+                reasons.append(f"The listing requests {candidate.quantity:,} units.")
         return Recommendation(
             bid_number=candidate.bid_number,
             title=candidate.title,
             fit_score=entry.fit_score,
             strong_match=entry.strong_match,
             headline=entry.headline,
-            why=entry.why,
+            why=reasons,
             blockers=entry.blockers,
             cautions=entry.cautions,
-            evidence_ids=entry.evidence_ids,
+            evidence_ids=list(dict.fromkeys(i for claim in claims for i in claim.evidence_ids)),
             end_at=parse_iso(candidate.end_at) if candidate.end_at else None,
             emd=req("emd_amount", "emd_required"),
             epbg=req("epbg_percentage", "epbg_required"),
@@ -574,8 +716,8 @@ class JobService:
                 "startup_relaxation", "startup_relaxation_turnover", "startup_relaxation_experience"
             ),
             mse_relaxation=req("mse_relaxation", "mse_relaxation_turnover", "mse_relaxation_experience"),
-            warnings=candidate.warnings,
-            claims=[RankedClaim(kind=c.kind, text=c.text, evidence_ids=c.evidence_ids) for c in entry.claims],
+            warnings=[],
+            claims=claims,
         )
 
     # Retention ----------------------------------------------------------------
@@ -583,6 +725,10 @@ class JobService:
     def expire(self, now: datetime | None = None) -> int:
         """Expire jobs: delete candidates, token digest, push links and idempotency rows; keep a 410 tombstone."""
         now_dt = now or utcnow()
+        cutoff = time.monotonic()
+        for key, hit in list(self._recent_ranks.items()):
+            if hit[0] <= cutoff:
+                self._recent_ranks.pop(key, None)
         now_s = iso(now_dt)
         with self.c.db.write() as conn:
             rows = conn.execute(
@@ -590,6 +736,7 @@ class JobService:
             ).fetchall()
             ids = [r["job_id"] for r in rows]
             for job_id in ids:
+                self._recent_ranks.pop(job_id, None)
                 conn.execute("DELETE FROM analysis_job_candidates WHERE job_id = ?", (job_id,))
                 conn.execute("DELETE FROM job_push_targets WHERE job_id = ?", (job_id,))
                 conn.execute(
@@ -607,8 +754,34 @@ class JobService:
             )
             conn.execute("DELETE FROM idempotency_keys WHERE expires_at <= ?", (now_s,))
         if ids:
+            self._release_active(set(ids))
             log.info("analysis jobs expired", extra={"count": len(ids)})
         return len(ids)
+
+    def reconcile_pending_jobs(self) -> None:
+        """Repair an interrupted enqueue or a changed revision during a read.
+
+        Keep current terminal failures terminal, and preserve pending retry delays.
+        """
+        for job_id in self.pending_jobs():
+            with self.c.db.read() as conn:
+                rows = conn.execute(
+                    "SELECT c.search_position FROM analysis_job_candidates c "
+                    "JOIN analysis_jobs j ON j.job_id = c.job_id "
+                    "JOIN tenders t ON t.bid_number = c.bid_number "
+                    "LEFT JOIN tender_reads r ON r.bid_number = c.bid_number "
+                    "LEFT JOIN work_leases w ON w.work_key = 'tender_read:' || c.bid_number "
+                    "WHERE c.job_id = ? AND j.status = 'processing' AND t.is_open = 1 "
+                    "AND (t.end_at IS NULL OR t.end_at > ?) AND "
+                    "c.search_position BETWEEN j.current_batch_start AND j.current_batch_end "
+                    "AND (c.queued_at IS NULL OR ((w.status IS NULL OR w.status NOT IN ('leased', 'pending')) "
+                    "AND (r.listing_revision IS NOT t.listing_revision OR r.state NOT IN (?, ?, ?, ?))))",
+                    (job_id, iso(utcnow()), *TERMINAL_STATES),
+                ).fetchall()
+            for row in rows:
+                position = row["search_position"]
+                self._queue_batch(job_id, position, position)
+            self.refresh_job(job_id)
 
     def pending_jobs(self) -> list[str]:
         with self.c.db.read() as conn:

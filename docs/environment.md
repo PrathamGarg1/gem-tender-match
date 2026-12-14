@@ -51,11 +51,13 @@ embedding model directory is missing, or the fake-GeM switch is on.
 | `GEM_LIST_RPS` | same as `GEM_LIST_CONCURRENCY` | Cap on list request starts per second |
 | `GEM_CIRCUIT_COOLDOWN_S` | `1800` | Pause after a bot or login page |
 | `GEM_CONNECT_TIMEOUT_S`, `GEM_READ_TIMEOUT_S` | `10`, `60` | |
+| `GEM_DOCUMENT_TIMEOUT_S` | `180` | Maximum wall time of one GeM download including retries, in seconds. A timed out optional file does not restart every file in the bid |
 | `GEM_MAX_FILE_BYTES`, `GEM_MAX_TENDER_BYTES` | 50 MB, 250 MB | Per file and per tender |
 | `GEM_MAX_PDF_PAGES`, `GEM_MAX_REDIRECTS` | `1000`, `5` | |
 | `GEM_MAX_UNZIPPED_BYTES`, `GEM_MAX_ZIP_RATIO` | 100 MB, `100` | ZIP bomb limits |
 | `GEM_EXTRA_APPROVED_HOSTS` | empty | Extra attachment hosts beyond the built-in GeM list |
-| `GEM_END_DATE_Z_IS_IST` | `false` | Interpret `...Z` end dates as IST wall clock if GeM is found to do that |
+| `GEM_END_DATE_Z_IS_IST` | `true` | Treat GeM listing end dates ending in Z as IST wall-clock times. Keep explicit non-Z offsets |
+| `CATALOG_DAILY_REFRESH_HOUR_IST` | `5` in production, off elsewhere | Whole hour from 0 to 23. Set -1 to disable. A late worker catches up once per IST date |
 | `GEM_ALLOW_INSECURE_TEST_HOSTS` | `false` | Allows `http://127.0.0.1` for the fake GeM; refused in production |
 
 ## Documents and OCR
@@ -87,8 +89,8 @@ embedding model directory is missing, or the fake-GeM switch is on.
 | `ANALYSIS_QUEUE_CEILING` | `100` | Processing jobs; beyond this new analyses get 429 `queue_full` |
 | `ACTIVE_TENDER_READ_CEILING` | `10` | Tender reads the worker runs at once |
 | `JOB_TTL_HOURS` | `24` | Jobs, push links and idempotency rows expire after this |
-| `MAX_CANDIDATES_PER_JOB`, `BATCH_SIZE` | `30`, `10` | |
-| `STRONG_MATCH_MIN_SCORE` | `70` | Expansion stops at three matches at or above this |
+| `MAX_CANDIDATES_PER_JOB`, `BATCH_SIZE` | Production `30`, `10`. Other environments `50`, `50` | From 1 to 50. The first value caps document checks independently of browse results |
+| `STRONG_MATCH_MIN_SCORE` | `70` | With smaller batches, expansion stops after five strong matches or at the cap |
 | `RETRY_DELAYS_S` | `60,600,3600` | Read and GeM list retries |
 | `LEASE_SECONDS`, `WORKER_POLL_INTERVAL_S` | `120`, `1.0` | Durable work leases |
 | `DEEP_READ_MAX_AGE_HOURS` | `24` | Cached reads older than this are re-checked |
@@ -101,7 +103,7 @@ embedding model directory is missing, or the fake-GeM switch is on.
 | `AI_PROVIDER` | `bedrock` | `bedrock` or `disabled` |
 | `BEDROCK_REGION` | `us-east-1` | The only resource outside ap-south-1 |
 | `BEDROCK_MODEL_ID` | `openai.gpt-oss-120b-1:0` | |
-| `BEDROCK_EXTRACTION_MAX_TOKENS`, `BEDROCK_RANK_MAX_TOKENS` | `2048`, `1536` | Set on every call; reasoning tokens count against them |
+| `BEDROCK_EXTRACTION_MAX_TOKENS`, `BEDROCK_RANK_MAX_TOKENS` | `2048`, `3072` | Set on every call; reasoning tokens count against them |
 | `BEDROCK_CONCURRENCY` | `8` (1 to 16) | Bedrock calls at once |
 | `BEDROCK_DAILY_INPUT_TOKEN_LIMIT`, `BEDROCK_DAILY_OUTPUT_TOKEN_LIMIT` | 20,000,000, 2,000,000 | Cost guard, persisted across restarts; new analyses get 429 `daily_ai_budget_reached` once reached |
 | `BEDROCK_CONNECT_TIMEOUT_S`, `BEDROCK_READ_TIMEOUT_S` | `10`, `120` | |
@@ -149,7 +151,7 @@ Mobile build variables are listed in `docs/mobile.md`. Deployment script variabl
 On AWS the application reads these optional SSM parameters once at startup, under
 `/onbusiness/gem-tender-match/<env>/tuning/`: `gem-list-concurrency`, `gem-list-rps`,
 `gem-list-initial-concurrency`, `gem-list-backoff-pause-s`, `gem-list-backoff-cooldown-s`,
-`bedrock-concurrency`, `embedding-workers`, `embedding-batch-size` and `ocr-workers`. None
+`bedrock-concurrency`, `embedding-workers`, `embedding-batch-size`, `ocr-workers` and `max-candidates-per-job`. None
 exist by default. A parameter overrides the default above; a variable set in the container
 environment overrides the parameter. An invalid value is logged and ignored. Set
 `TUNING_PARAMETER_PATH` to another path, or to `off` to skip SSM.

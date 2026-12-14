@@ -1,7 +1,4 @@
-"""Owner dashboard identity.
-
-The catalog admin is open. require_admin does not check a sign-in token.
-"""
+"""Cognito owner access on deployed servers. Local demos need no AWS account."""
 
 from __future__ import annotations
 
@@ -75,9 +72,20 @@ class AdminTokenVerifier:
         return AdminPrincipal(username=username, groups=[str(g) for g in groups])
 
 
-def require_admin(_request: Request) -> AdminPrincipal:
-    """The owner dashboard is open. There is no sign-in."""
-    return AdminPrincipal(username="owner", groups=[ADMIN_GROUP])
+def require_admin(request: Request) -> AdminPrincipal:
+    from app.api.deps import get_container
+
+    container = get_container(request)
+    if container.settings.is_local:
+        return AdminPrincipal(username="owner", groups=[ADMIN_GROUP])
+    header = request.headers.get("authorization", "")
+    scheme, _, token = header.partition(" ")
+    if scheme.lower() != "bearer" or not token:
+        raise ApiException(401, "missing_token", "Sign in to continue.")
+    verifier = container.admin_auth
+    if verifier is None:
+        raise ApiException(503, "admin_auth_unconfigured", "Admin authentication is not configured.")
+    return verifier.verify(token.strip())
 
 
 AdminDep = Depends(require_admin)

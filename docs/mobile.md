@@ -1,34 +1,19 @@
-# Mobile app (Expo)
+# Mobile app
 
-`apps/mobile` is one Expo SDK 58 / React Native 0.88 TypeScript codebase for Android and iOS, using Expo Router. It calls only the FastAPI backend through `@onbusiness/api-client`. It contains no AWS credentials and never calls GeM, S3, SNS or Bedrock.
+The app is built with Expo and React Native. It shares the typed API client and semantic colours with the admin dashboard.
 
-## Screens
+## Seller journey
 
-| Route | Screen |
+| Screen | What happens |
 | --- | --- |
-| `/` | Home: "What do you sell?" search, local-only recent searches, open-tender feed (closing soon), catalog refresh time, resume banner for an unfinished analysis |
-| `/results?q=` | Top 50 title/category matches, virtualized, with read status per row. "Find my best 3 matches" opens preferences |
-| `/preferences?q=` | Bottom sheet (form sheet) with states, capabilities, maximum EMD, DPIIT Startup, MSE, optional turnover and experience. Saving starts the analysis |
-| `/analysis/{job_id}` | Progress (overall bar plus one line per active tender), best three, expansion notice, all analysed tenders. Deep link target |
-| `/tender/{bid_number}` | Tender detail: header, items, places, labelled requirements, special points, exact evidence per fact, documents, original links |
-| `/settings` | Notification state, data statement, delete on-device data, revoke push registration, version and privacy policy |
+| Home | Search, review recent queries, sort open tenders or resume the latest analysis |
+| Results | Browse up to 50 keyword and semantic matches. Only **Find my best matches** starts the background document checks |
+| Business preferences | Provide optional capabilities, regions, limits and status. Confirmation attaches an answer snapshot to this job. Editing the saved profile does not change existing jobs |
+| Analysis | See progress, the five best supported matches at most, their reasons and all checked bids. If model ranking fails the app explains that search order and eligibility checks were used |
+| Tender | Inspect current terms, items, quantities, delivery places, source pages and original files. A prior revision is shown only if explicitly expanded |
+| Settings | Manage preferences and notifications, view the privacy policy or clear device data |
 
-## What stays on the device
-
-All local state is in Expo SecureStore (`AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`, excluded from backups):
-
-- `prefs.v1`: seller preferences. Sent only in the body of `POST /v1/analysis-jobs/{id}/rank`.
-- `recent.v1`: up to 8 recent searches. Never sent anywhere.
-- `job.{id}` and `jobs.v1`: up to 5 job IDs with their job tokens. The token is sent only in the `X-Job-Token` header.
-- `push.v1`: which jobs this phone registered for a ready notification (job IDs and platform only; the device token is not stored).
-
-Best-three results are cached in memory for the app session only. "Delete my data" in Settings removes all of the above and clears the memory cache.
-
-## Progress updates
-
-The app polls `GET /v1/analysis-jobs/{id}` every 2 seconds while it is in the foreground, pauses in the background, and polls immediately on return. Network errors back off up to 30 seconds and show an offline notice; the server-side job keeps running. When a batch is ready the app sends the locally stored preferences to the rank endpoint once per batch. `expanding` keeps polling for the next batch; `complete` shows the best three and stops polling. HTTP 410 shows "expired" and deletes the token; HTTP 404 or a missing local token shows the token-loss message.
-
-The backend also offers Server-Sent Events at `/events`. The app uses polling because React Native's networking stack does not stream response bodies consistently across Android and iOS; polling is the mandatory fallback and is sufficient at a 2-second interval.
+The phone polls every two seconds in the foreground during processing. It backs off on network errors, honours server retry delays and checks again after backgrounding. The worker can continue reading after the app closes. A completed list in memory is checked for closed or revised bids without requesting a fresh ranking. If the app process is restarted the saved job can be opened with its original answers until it expires. See [data retention](privacy.md).
 
 ## Configuration
 

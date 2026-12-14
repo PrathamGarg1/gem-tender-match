@@ -46,12 +46,27 @@ def seed_demo_catalog(state: FakeGemState, base_url: str, *, per_family: int = 6
             if n % 4 == 0:
                 path = f"/upload/boq-{n}.xlsx"
                 links.append(f"{base_url}{path}")
-                boq = build_xlsx({"BoQ": [["Item", "Quantity", "Unit"], [title, 2 + (n % 7), "Nos"]]})
+                boq = build_xlsx(
+                    {
+                        "BoQ": [
+                            [
+                                "Item Number",
+                                "Item Title",
+                                "Item Quantity",
+                                "Unit of Measure",
+                                "Delivery Period (In number of days)",
+                            ],
+                            [1, title, 2 + (n % 7), "Nos", 30],
+                        ]
+                    }
+                )
                 state.documents[path] = FakeDocument(
                     boq, content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                 )
             lines = gem_bid_document_lines(
                 bid_for(n),
+                closing=f"{day:02d}-01-2030 09:30:00",
+                opening=f"{day:02d}-01-2030 10:00:00",
                 emd_amount=str(25000 + 5000 * (n % 5)),
                 quantity=str(2 + (n % 7)),
                 category=item_category,

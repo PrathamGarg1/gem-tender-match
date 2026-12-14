@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Literal
 
 from app.api.models import SearchCandidate, TenderSummary
-from app.db.database import get_setting, parse_iso
+from app.db.database import get_setting, iso, parse_iso, utcnow
 from app.jobs.states import public_status
 
 FeedSort = Literal["closing_soon", "newest"]
@@ -29,7 +29,7 @@ def summary_from_row(row: sqlite3.Row, read_state: str | None = None) -> TenderS
         ministry=row["ministry"],
         department=row["department"],
         end_at=_dt(row["end_at"]),
-        is_open=bool(row["is_open"]),
+        is_open=bool(row["is_open"]) and (row["end_at"] is None or parse_iso(row["end_at"]) > utcnow()),
         read_status=public_status(read_state),
     )
 
@@ -83,7 +83,7 @@ def feed_page(
         order = "COALESCE(t.end_at, '9999') ASC, t.bid_number ASC"
     params.append(limit + 1)
     rows = conn.execute(
-        f"SELECT t.*, r.state AS read_state, {key_col} AS sort_key FROM tenders t "
+        f"SELECT t.*, CASE WHEN t.listing_revision = r.listing_revision THEN r.state END AS read_state, {key_col} AS sort_key FROM tenders t "
         f"LEFT JOIN tender_reads r ON r.bid_number = t.bid_number "
         f"WHERE {where} ORDER BY {order} LIMIT ?",
         params,
@@ -103,4 +103,9 @@ def catalog_meta(conn: sqlite3.Connection) -> tuple[int, datetime | None]:
 
 
 def open_count(conn: sqlite3.Connection) -> int:
-    return int(conn.execute("SELECT COUNT(*) FROM tenders WHERE is_open = 1").fetchone()[0])
+    return int(
+        conn.execute(
+            "SELECT COUNT(*) FROM tenders WHERE is_open = 1 AND (end_at IS NULL OR end_at > ?)",
+            (iso(utcnow()),),
+        ).fetchone()[0]
+    )

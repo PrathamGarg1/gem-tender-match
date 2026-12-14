@@ -28,7 +28,9 @@ def publish_tender_pdf(
     state: FakeGemState, n: int, *, emd_amount: str = "50000", city: int | None = None
 ) -> None:
     name, st, pin = CITIES[(n if city is None else city) % len(CITIES)]
-    lines = gem_bid_document_lines(bid_for(n), emd_amount=emd_amount)
+    lines = gem_bid_document_lines(
+        bid_for(n), closing="15-01-2030 09:30:00", opening="15-01-2030 10:00:00", emd_amount=emd_amount
+    )
     spec = [
         f"Technical Specification for tender lot {n}: Reverse Osmosis Plant 500 LPH",
         f"Consignee: Executive Engineer, {name}, {st} {pin}",
@@ -47,6 +49,7 @@ def _line(user: str, needle: str) -> int | None:
 
 def extraction_reply(system: str, user: str) -> str:
     spec = _line(user, "Technical Specification")
+    item = next((line.split(": ", 1)[-1] for line in user.splitlines() if line.startswith(f"[{spec}]")), "")
     consignee = _line(user, "Consignee:")
     install = _line(user, "Installation and commissioning")
     place: list[dict[str, Any]] = []
@@ -57,11 +60,7 @@ def extraction_reply(system: str, user: str) -> str:
             place = [{"city": match[1], "state": match[2], "pincode": match[3], "lines": [consignee]}]
     return json.dumps(
         {
-            "items": [
-                {"name": "Reverse Osmosis Plant 500 LPH", "quantity": None, "unit": None, "lines": [spec]}
-            ]
-            if spec
-            else [],
+            "items": [{"name": item, "quantity": None, "unit": None, "lines": [spec]}] if spec else [],
             "places": place,
             "special": [
                 {
@@ -87,21 +86,30 @@ def ranking_reply(strong: int, score: int = 85) -> Any:
     def reply(system: str, user: str) -> str:
         candidates = rank_candidates_in(user)
         best = []
-        for i, c in enumerate(candidates[:3]):
+        for i, c in enumerate(candidates[:5]):
             ids = [e for item in c["items"] for e in item["evidence_ids"]]
+            title = c["items"][0]["name"] if c["items"] else c["title"]
+            place = next(iter(c["places"]), None)
             best.append(
                 {
                     "bid_number": c["bid_number"],
                     "fit_score": score if i < strong else 40,
                     "strong_match": i < strong,
-                    "headline": "Reverse osmosis plant supply with installation.",
-                    "why": ["Matches RO plant capability"],
+                    "headline": title,
+                    "why": [
+                        {
+                            "text": f"Delivery in {place['city']}, {place['state']}",
+                            "evidence_ids": place["evidence_ids"],
+                        }
+                    ]
+                    if place
+                    else [title],
                     "blockers": [],
                     "cautions": [],
                     "evidence_ids": ids,
                 }
             )
-        return json.dumps({"best_three": best})
+        return json.dumps({"recommendations": best})
 
     return reply
 

@@ -83,6 +83,7 @@ export function names(envName: EnvName) {
       'embedding-workers',
       'embedding-batch-size',
       'ocr-workers',
+      'max-candidates-per-job',
     ].map((name) => `${prefix}/tuning/${name}`),
   };
 }

@@ -11,7 +11,7 @@ describe('home and search', () => {
     await renderRouter('./app', { initialUrl: '/' });
     expect(await screen.findByText('RO plant 500 LPH supply 1')).toBeTruthy();
     expect(screen.getByTestId('catalog-time')).toHaveTextContent('Catalog updated 3 hours ago');
-    expect(api.feed).toHaveBeenCalledWith({ cursor: null, limit: 30 });
+    expect(api.feed).toHaveBeenCalledWith({ cursor: null, limit: 30, sort: 'closing_soon' });
   });
 
   it('navigates to results and shows the top 50 without starting document analysis', async () => {
@@ -23,7 +23,7 @@ describe('home and search', () => {
     await waitFor(() => expect(router.getPathname()).toBe('/results'));
     expect(router.getSearchParams()).toEqual({ q: 'RO plant' });
     expect(await screen.findByTestId('results-count')).toHaveTextContent(
-      'Top 50 title and category matches. Documents have not been read yet.',
+      'Top 50 matches by title and category',
     );
     expect(api.search).toHaveBeenCalledTimes(1);
     expect(api.search).toHaveBeenCalledWith({
@@ -33,7 +33,7 @@ describe('home and search', () => {
     });
     expect(api.job).not.toHaveBeenCalled();
     expect(api.rank).not.toHaveBeenCalled();
-    expect(screen.getAllByLabelText('Status: Not read yet').length).toBeGreaterThan(0);
+    expect(screen.getByLabelText('Find my best matches')).toBeTruthy();
   });
 
   it('keeps recent searches on the device only', async () => {

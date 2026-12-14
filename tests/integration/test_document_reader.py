@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import shutil
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -275,3 +276,130 @@ async def test_stale_cache_is_revalidated_with_conditional_request(
     ]
     assert len(gem_state.request_log) == 4
     assert [s.lines for s in second.sources] == [s.lines for s in first.sources]
+
+
+async def test_retry_after_first_attachment_failure_recovers_every_link(
+    container: Any, gem_state: FakeGemState
+) -> None:
+    links = [
+        add(gem_state, "/upload/offline.txt", b"busy", status=503),
+        add(gem_state, "/upload/terms.txt", b"Installation required within 15 days"),
+    ]
+    add(gem_state, "/showbidDocument/9000001", main_pdf(links))
+    ref = TenderRef(BID, "9000001", None)
+    with pytest.raises(ReadError) as failure:
+        await container.reader.read(ref, REV, Stages())
+    assert failure.value.retryable
+    with container.db.read() as conn:
+        rows = conn.execute("SELECT status FROM tender_files ORDER BY position").fetchall()
+    # The successful sibling is durable even if the first link fails.
+    assert [r[0] for r in rows] == ["extracted", "pending", "extracted"]
+    gem_state.request_log.clear()
+    add(gem_state, "/upload/offline.txt", b"Annual maintenance for two years")
+    recovered = await container.reader.read(ref, REV, Stages())
+    assert recovered.attachments_read == recovered.attachments_expected == 2
+    assert [s.source_url for s in recovered.sources[1:]] == links
+    assert ("GET", "/upload/terms.txt") not in gem_state.request_log
+    assert ("GET", "/showbidDocument/9000001") not in gem_state.request_log
+
+
+async def test_changed_manifest_drops_removed_links_and_reorders_survivors(
+    container: Any, gem_state: FakeGemState
+) -> None:
+    one = add(gem_state, "/upload/a.txt", b"Old attachment")
+    two = add(gem_state, "/upload/b.txt", b"Initial terms", headers={"ETag": '"initial"'})
+    three = add(gem_state, "/upload/c.txt", b"Extra terms")
+    main = "/showbidDocument/9000001"
+    add(gem_state, main, main_pdf([one, two, three]), headers={"ETag": '"m1"'})
+    ref = TenderRef(BID, "9000001", None)
+    await container.reader.read(ref, REV, Stages())
+    with container.db.write() as conn:
+        conn.execute("UPDATE tender_files SET checked_at='2020-01-01T00:00:00Z'")
+    add(gem_state, main, main_pdf([three, two, FAKE_BASE + main]), headers={"ETag": '"m2"'})
+    add(gem_state, "/upload/b.txt", b"Revised terms", headers={"ETag": '"changed"'})
+    gem_state.request_log.clear()
+    updated = await container.reader.read(ref, REV, Stages())
+    assert gem_state.request_log.count(("GET", main)) == 1
+    assert gem_state.request_log.count(("GET", "/upload/b.txt")) == 1
+    assert ("GET", "/upload/a.txt") not in gem_state.request_log
+    assert updated.sources[-1].lines[0].text == "Revised terms"
+    gem_state.request_log.clear()
+    cached = await container.reader.read(ref, REV, Stages())
+    assert not gem_state.request_log
+    assert [(s.position, s.source_url) for s in cached.sources[1:]] == [(1, three), (2, two)]
+
+
+async def test_old_or_damaged_manifest_is_rediscovered(container: Any, gem_state: FakeGemState) -> None:
+    url = add(gem_state, "/upload/terms.txt", b"Missing from the old cache")
+    main = "/showbidDocument/9000001"
+    add(gem_state, main, main_pdf([url]), headers={"ETag": '"unchanged"'})
+    ref = TenderRef(BID, "9000001", None)
+    await container.reader.read(ref, REV, Stages())
+    with container.db.write() as conn:
+        conn.execute("DELETE FROM tender_files WHERE role='attachment'")
+        conn.execute("UPDATE tender_files SET manifest_count=NULL")
+    gem_state.request_log.clear()
+    new = await container.reader.read(ref, REV, Stages())
+    assert new.attachments_read == 1
+    assert gem_state.request_log == [("GET", main), ("GET", "/upload/terms.txt")]
+
+
+async def test_attachments_overlap_but_keep_source_order(
+    container: Any, gem_state: FakeGemState, monkeypatch: Any
+) -> None:
+    links = [
+        add(gem_state, f"/upload/line-{i}.txt", f"Required installation site {i}".encode()) for i in range(4)
+    ]
+    add(gem_state, "/showbidDocument/9000001", main_pdf(links))
+    reader = container.reader
+    original = reader._fetch_attachment
+    second_finished = asyncio.Event()
+    progress: list[int] = []
+
+    async def out_of_order(bid: str, revision: str, pos: int, *args: Any) -> Any:
+        if pos == 1:
+            await asyncio.wait_for(second_finished.wait(), timeout=3)
+        result = await original(bid, revision, pos, *args)
+        progress.append(pos)
+        if pos == 2:
+            second_finished.set()
+        return result
+
+    monkeypatch.setattr(reader, "_fetch_attachment", out_of_order)
+    ref = TenderRef(BID, "9000001", None)
+    bundle = await reader.read(ref, REV, Stages())
+    assert progress[:2] == [2, 1]
+    assert [file.source_url for file in bundle.sources[1:]] == links
+    cached = await reader.read(ref, REV, Stages())
+    assert bundle.sources == cached.sources and cached.used_cache
+    assert len(progress) == 4
+
+
+async def test_slow_optional_download_preserves_others_and_main_timeout_retries(
+    container: Any, gem_state: FakeGemState, monkeypatch: Any
+) -> None:
+    links = [
+        add(gem_state, "/upload/slow.txt", b"Delayed clause"),
+        add(gem_state, "/upload/fast.txt", b"Fast clause"),
+    ]
+    add(gem_state, "/showbidDocument/9000001", main_pdf(links))
+    container.settings.gem_document_timeout_s = 0.25
+    fetch = container.gem.fetch
+
+    async def delayed(url: str, **kwargs: Any) -> Any:
+        if url.endswith(("slow.txt", "9000002")):
+            await asyncio.Event().wait()
+        return await fetch(url, **kwargs)
+
+    monkeypatch.setattr(container.gem, "fetch", delayed)
+    ref = TenderRef(BID, "9000001", None)
+    partial = await container.reader.read(ref, REV, Stages())
+    assert partial.source_incomplete and partial.attachments_read == 1
+    assert partial.sources[1].error_code == "document_timeout"
+    assert partial.sources[2].lines[0].text == "Fast clause"
+    with pytest.raises(ReadError) as exc:
+        await container.reader.fetch_main_pdf(TenderRef(BID, "9000002", None))
+    assert exc.value.retryable and exc.value.code == "document_timeout"
+    monkeypatch.setattr(container.gem, "fetch", fetch)
+    retry = await container.reader.read(ref, REV, Stages())
+    assert retry.attachments_read == 2 and not retry.source_incomplete

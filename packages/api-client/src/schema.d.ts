@@ -310,6 +310,10 @@ export interface components {
             hybrid_score: number;
             /** In Current Batch */
             in_current_batch: boolean;
+            /** Is Open */
+            is_open?: boolean | null;
+            /** Listing Revision */
+            listing_revision?: string | null;
             /** Search Position */
             search_position: number;
             state: components["schemas"]["TenderReadStatus"];
@@ -318,6 +322,8 @@ export interface components {
         };
         /** AnalysisJob */
         AnalysisJob: {
+            /** Accepts Search Intent */
+            accepts_search_intent?: boolean | null;
             /** Batch End */
             batch_end: number;
             /** Batch Start */
@@ -367,20 +373,35 @@ export interface components {
          * @enum {string}
          */
         AnalysisJobStatus: "processing" | "batch_ready" | "complete";
-        /** BestThreeResponse */
+        /**
+         * BestThreeResponse
+         * @description Legacy contract retained for generated clients released before five recommendations.
+         */
         BestThreeResponse: {
             /** Best Three */
             best_three: components["schemas"]["Recommendation"][];
-            /** More Candidates Available */
-            more_candidates_available?: boolean | null;
-            /** Next Batch End */
-            next_batch_end?: number | null;
-            /** Next Batch Start */
-            next_batch_start?: number | null;
+            /**
+             * More Candidates Available
+             * @default null
+             */
+            more_candidates_available: boolean | null;
+            /**
+             * Next Batch End
+             * @default null
+             */
+            next_batch_end: number | null;
+            /**
+             * Next Batch Start
+             * @default null
+             */
+            next_batch_start: number | null;
             /** Processed Candidates */
             processed_candidates: number;
-            /** Retry After Seconds */
-            retry_after_seconds?: number | null;
+            /**
+             * Retry After Seconds
+             * @default null
+             */
+            retry_after_seconds: number | null;
             /**
              * Status
              * @enum {string}
@@ -445,6 +466,8 @@ export interface components {
             /** Catalog Version */
             catalog_version: number;
             current_run: components["schemas"]["CatalogRun"] | null;
+            /** Daily Refresh Hour Ist */
+            daily_refresh_hour_ist?: number | null;
             /** Index Version */
             index_version: string | null;
             /** Last Successful Refresh At */
@@ -588,6 +611,37 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** RankingResponse */
+        RankingResponse: {
+            /**
+             * Best Three
+             * @deprecated
+             */
+            best_three?: components["schemas"]["Recommendation"][];
+            /** More Candidates Available */
+            more_candidates_available?: boolean | null;
+            /** Next Batch End */
+            next_batch_end?: number | null;
+            /** Next Batch Start */
+            next_batch_start?: number | null;
+            /** Processed Candidates */
+            processed_candidates: number;
+            /**
+             * Ranking Method
+             * @default ai
+             * @enum {string}
+             */
+            ranking_method: "ai" | "rules";
+            /** Recommendations */
+            recommendations: components["schemas"]["Recommendation"][];
+            /** Retry After Seconds */
+            retry_after_seconds?: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "complete" | "expanding";
+        };
         /** RebuildRequest */
         RebuildRequest: {
             /**
@@ -695,6 +749,8 @@ export interface components {
             max_emd_inr?: number | null;
             /** Mse */
             mse?: boolean | null;
+            /** Search Intent */
+            search_intent?: string | null;
             /** Service States */
             service_states?: string[];
             /** Turnover Lakh */
@@ -779,6 +835,8 @@ export interface components {
         };
         /** TenderItem */
         TenderItem: {
+            /** Delivery Days */
+            delivery_days?: number | null;
             /** Evidence Ids */
             evidence_ids: string[];
             /** Name */
@@ -1667,7 +1725,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BestThreeResponse"];
+                    "application/json": components["schemas"]["RankingResponse"];
                 };
             };
             /** @description Not Found */

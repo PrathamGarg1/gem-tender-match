@@ -15,8 +15,7 @@ host:
 | `litestream.service`                | Continuous SQLite replication to `s3://<bucket>/sqlite-backups/`, 10 s sync  |
 | `onbusiness-backup-verify.timer`    | Restore test at 02:30 and 14:30 IST; the only timer on the host            |
 
-There is no scheduled catalog refresh, cron job or EventBridge rule. Catalog refreshes and
-rebuilds start only from the admin dashboard.
+The in-process worker checks for the daily production refresh every minute. There is no additional host timer or separate AWS scheduler for the catalog. An operator can trigger a manual refresh or rebuild from the dashboard.
 
 ## Alarms
 
@@ -40,21 +39,11 @@ search text, preferences, job tokens or request bodies.
 
 ## Daily catalog refresh
 
-Nothing refreshes the catalog automatically. Once a day, ideally in the morning IST:
+The production default is 05:00 IST, configurable with `CATALOG_DAILY_REFRESH_HOUR_IST`. A late start catches up for the current day. A manual refresh after the scheduled hour counts toward that day. The daily idempotency key prevents repeated runs after restarts. A failed or cancelled daily run needs operator review and a manual retry or resume.
 
-1. Sign in to `https://<domain>/admin/` (Cognito, TOTP).
-2. Check **Last successful refresh**. A red banner appears once it is older than 24 hours;
-   search then warns that results may include closed tenders.
-3. Press **Refresh GeM and update index**. The **Current run** card shows the phase (reading
-   GeM list pages, embedding, building the index, publishing), the GeM page and counts. A
-   refresh of roughly 40,000 open tenders mostly re-reads list pages at 2 requests per second.
-   Only new and changed tenders are re-embedded.
-4. When it finishes, the card becomes **Last run** with **Succeeded**, and **Open tenders**
-   and **Index version** change. Search keeps serving the previous index until the new one
-   is published, so users see no gap.
-
-A run that ends **Failed** shows its error code on the **Last run** card. See the playbook
-below.
+1. Sign in to `/admin/` through Cognito and check the last successful refresh and open count.
+2. If needed, select **Refresh GeM and update index**. The refresh stages listing pages and embeds changed inputs. It does not read tender PDFs or call Bedrock.
+3. Look for a successful run and verify the index version and a known open bid. On failure, inspect **Run history**. The old catalog stays available while the new version is staged.
 
 ## Full rebuild and recovery
 

@@ -11,17 +11,25 @@ export function requirementText(req: LabelledRequirement | null | undefined): st
   if (req.key === 'emd_amount' && typeof req.normalized === 'number')
     return formatInr(req.normalized);
   if (typeof req.normalized === 'boolean') return req.normalized ? 'Required' : 'Not required';
-  if (req.key.endsWith('relaxation') && typeof req.normalized === 'string') {
+  if (req.key.includes('_relaxation') && typeof req.normalized === 'string') {
     const map: Record<string, string> = {
       complete: 'Full relaxation',
       partial: 'Partial relaxation',
       yes: 'Relaxation offered',
       none: 'No relaxation',
     };
-    return map[req.normalized] ?? req.value ?? 'Not stated';
+    const value = map[req.normalized] ?? req.value ?? 'Not stated';
+    if (req.key.endsWith('_experience')) return value + ' (experience)';
+    if (req.key.endsWith('_turnover')) return value + ' (turnover)';
+    return value;
   }
-  if (req.key === 'epbg_percentage' && typeof req.normalized === 'number')
-    return `${req.normalized}%`;
+  if (typeof req.normalized === 'number') {
+    if (req.key === 'epbg_percentage' || req.unit === '%') return `${req.normalized}%`;
+    if (req.unit === 'lakh') return `₹${req.normalized} lakh`;
+    if (req.unit === 'months' || req.unit === 'days' || req.unit === 'years') {
+      return `${req.normalized} ${req.normalized === 1 ? req.unit.slice(0, -1) : req.unit}`;
+    }
+  }
   return req.value ?? 'Not stated';
 }
 
@@ -42,10 +50,12 @@ function Fact({ label, value }: { label: string; value: string }) {
 export function RecommendationCard({
   rec,
   rank,
+  rulesOnly = false,
   onOpen,
 }: {
   rec: Recommendation;
   rank: number;
+  rulesOnly?: boolean;
   onOpen: (bid: string) => void;
 }) {
   const { colors, spacing, radius } = useTheme();
@@ -53,7 +63,9 @@ export function RecommendationCard({
     <Card>
       <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md }}>
         <View
-          accessibilityLabel={`Fit score ${rec.fit_score} out of 100`}
+          accessibilityLabel={
+            rulesOnly ? `Result ${rank}` : `Fit score ${rec.fit_score} out of 100`
+          }
           style={{
             minWidth: 56,
             paddingVertical: spacing.xs,
@@ -66,40 +78,52 @@ export function RecommendationCard({
             variant="title"
             style={{ color: rec.strong_match ? colors.onPositiveSubtle : colors.onPrimarySubtle }}
           >
-            {rec.fit_score}
+            {rulesOnly ? '#' + rank : rec.fit_score}
           </AppText>
           <AppText
             variant="caption"
             style={{ color: rec.strong_match ? colors.onPositiveSubtle : colors.onPrimarySubtle }}
           >
-            fit
+            {rulesOnly ? 'result' : '/ 100'}
           </AppText>
         </View>
         <View style={{ flex: 1, gap: spacing.xs }}>
           <AppText variant="caption" tone="secondary">
-            {`#${rank}  ·  ${rec.bid_number}${rec.strong_match ? '  ·  Strong match' : ''}`}
+            {(rulesOnly ? '' : '#' + rank + '  ·  ') + rec.bid_number}
           </AppText>
           <AppText variant="headline" accessibilityRole="header">
             {rec.title}
           </AppText>
+          {rec.strong_match && !rulesOnly ? (
+            <AppText variant="caption" tone="positive" style={{ fontWeight: '700' }}>
+              Strong match
+            </AppText>
+          ) : null}
         </View>
       </View>
-      <AppText variant="body">{rec.headline}</AppText>
+      {rec.headline && !rec.title.toLowerCase().includes(rec.headline.trim().toLowerCase()) ? (
+        <AppText variant="body">{rec.headline}</AppText>
+      ) : null}
       {rec.why.length > 0 ? (
         <View style={{ gap: spacing.xs }}>
-          {rec.why.slice(0, 3).map((reason) => (
-            <View key={reason} style={{ flexDirection: 'row', gap: spacing.sm }}>
-              <Ionicons
-                name="checkmark"
-                size={16}
-                color={colors.positive}
-                importantForAccessibility="no"
-              />
-              <AppText variant="callout" style={{ flex: 1 }}>
-                {reason}
-              </AppText>
-            </View>
-          ))}
+          <AppText variant="label" tone={rulesOnly ? 'secondary' : 'positive'}>
+            {rulesOnly ? 'What we checked' : 'Why it fits'}
+          </AppText>
+          {Array.from(new Set(rec.why))
+            .slice(0, 3)
+            .map((reason) => (
+              <View key={reason} style={{ flexDirection: 'row', gap: spacing.sm }}>
+                <Ionicons
+                  name={rulesOnly ? 'document-text-outline' : 'checkmark'}
+                  size={16}
+                  color={rulesOnly ? colors.textSecondary : colors.positive}
+                  importantForAccessibility="no"
+                />
+                <AppText variant="callout" style={{ flex: 1 }}>
+                  {reason}
+                </AppText>
+              </View>
+            ))}
         </View>
       ) : null}
       {rec.blockers.length > 0 ? (
@@ -108,12 +132,16 @@ export function RecommendationCard({
       {rec.cautions.length > 0 ? (
         <Banner tone="caution" title="Check before bidding" message={rec.cautions.join('\n')} />
       ) : null}
-      {rec.warnings.length > 0 ? (
-        <Banner tone="caution" title="Incomplete reading" message={rec.warnings.join('\n')} />
-      ) : null}
-      <View style={{ gap: spacing.xs }}>
-        <Fact label="EMD" value={requirementText(rec.emd)} />
-        <Fact label="ePBG" value={requirementText(rec.epbg)} />
+      <View
+        style={{
+          gap: spacing.sm,
+          borderTopWidth: 1,
+          borderColor: colors.border,
+          paddingTop: spacing.md,
+        }}
+      >
+        <Fact label="Earnest money (EMD)" value={requirementText(rec.emd)} />
+        <Fact label="Guarantee (ePBG)" value={requirementText(rec.epbg)} />
         <Fact label="Startup relaxation" value={requirementText(rec.startup_relaxation)} />
         <Fact label="MSE relaxation" value={requirementText(rec.mse_relaxation)} />
         <Fact label="Closes" value={formatIst(rec.end_at)} />

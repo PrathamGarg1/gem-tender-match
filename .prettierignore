@@ -8,3 +8,6 @@ packages/api-client/openapi.json
 packages/api-client/src/schema.d.ts
 infra/cdk/cdk.context.json
 *.md
+.local/
+apps/mobile/android/
+apps/mobile/ios/

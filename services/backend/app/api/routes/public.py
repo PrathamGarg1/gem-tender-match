@@ -21,8 +21,8 @@ _PAGE_HEADERS = {
 }
 _STYLE = (
     "body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:42rem;margin:2rem auto;"
-    "padding:0 1rem;line-height:1.55;color:#1A1C20;background:#F7F6F2}h1,h2{color:#143A72}"
-    "@media (prefers-color-scheme:dark){body{color:#ECEEF1;background:#121417}h1,h2{color:#A9C7F5}}"
+    "padding:0 1rem;line-height:1.55;color:#102A50;background:#F3F6FB}h1,h2{color:#143A72}"
+    "@media (prefers-color-scheme:dark){body{color:#ECEEF1;background:#0A1324}h1,h2{color:#A9C7F5}}"
 )
 
 
@@ -36,36 +36,36 @@ def _page(title: str, body: str) -> HTMLResponse:
 
 
 PRIVACY_BODY = """
-<h1>OnBusiness Tender Match: privacy</h1>
-<p>OnBusiness Tender Match helps sellers find open tenders on the Government e-Marketplace (GeM).
-It is not affiliated with GeM or the Government of India. You do not need an account.</p>
-<h2>What stays on your phone</h2>
-<p>Your recent searches, your seller preferences and the private keys for your analyses are stored only on
-your phone, in the operating system's secure storage. "Delete my data" in Settings removes them.</p>
-<h2>What we process and do not keep</h2>
-<ul>
-<li><strong>Search text</strong> is sent to our server to find matching tenders. It is not saved or logged.
-If you start an analysis, we keep the list of matching tender numbers for 24 hours, not your words.</li>
-<li><strong>Seller preferences</strong> (states, capabilities, EMD limit, Startup and MSE status, turnover,
-experience) are sent only when you ask for best matches. They are processed once, in memory, by Amazon
-Bedrock in the United States (us-east-1) to rank tenders, and are not saved or logged by us. Amazon Bedrock
-model-invocation logging is turned off. Please do not enter personal information in the capabilities field.</li>
-<li><strong>Network address.</strong> Your IP address is used in memory for abuse limits and is not stored.</li>
-</ul>
+<h1>OnBusiness Tenders privacy</h1>
+<p>OnBusiness Tenders helps sellers find open tenders on the Government e-Marketplace (GeM).
+It is not affiliated with GeM or the Government of India. Sellers can use it without an account.</p>
+<h2>What stays on your device</h2>
+<p>The app saves recent searches, business preferences, a copy of the answers for each analysis
+and private access keys in your phone's secure storage. The local browser preview keeps these in
+memory until the page reloads. Use “Delete my data” in Settings to clear this data and saved matches.</p>
+<h2>Search and matching</h2>
+<p>Your search words are sent to our server and are not saved or logged by the app server.
+A personal analysis stores the matching public bid numbers, their order and progress for up to
+24 hours. We use a keyed digest to recognise a repeat request without storing your query.
+After expiry a marker is kept for seven days so we can tell you the analysis expired.</p>
+<p>When you confirm your preferences for a shortlist, the server uses them in memory to compare bids.
+With AI ranking enabled, the server sends your confirmed search, answers and short tender summaries to Amazon
+Bedrock in the United States (us-east-1). A retry or another batch may need a further request.
+We do not save your answers in our database or application logs. We can reuse a ranking in memory
+for up to five minutes to handle retries. Please leave personal details out of the capabilities field.</p>
+<h2>Tender documents</h2>
+<p>We read public GeM documents and retain extracted text, tables, source references and bid facts
+for other searches. We may send selected document text to the same AI service for extraction.
+Tender publishers may include contact information in their documents.</p>
 <h2>Notifications</h2>
-<p>If you allow notifications, your phone's notification address is registered with Amazon Simple
-Notification Service so we can tell you an analysis is ready. We keep only a keyed digest of it and the
-notification endpoint, for at most 24 hours. Notifications contain no tender or business details.
-"Turn off notifications" in Settings deletes the registration immediately.</p>
-<h2>Analyses</h2>
-<p>An analysis and its results expire 24 hours after you start it. After that only a marker remains for
-seven days so the app can tell you it expired.</p>
-<h2>Public tender documents</h2>
-<p>We download public tender documents from GeM to read them. We keep the extracted text of public tender
-documents to avoid reading them again. This contains no information about you.</p>
-<h2>No tracking</h2>
-<p>There are no ads, no analytics, no tracking and no data sales. Data is stored in Amazon Web Services in
-Mumbai (ap-south-1), except the transient ranking step described above.</p>
+<p>If you opt in, Amazon Simple Notification Service registers the device notification address.
+We store a keyed digest and an endpoint reference. Each analysis link lasts at most 24 hours.
+A notification contains the analysis ID and a generic message. Turning off notifications requests
+removal. If a request fails or delivery is already in progress, a notification may still arrive.</p>
+<h2>Storage and service operation</h2>
+<p>Our primary database and backups are in Amazon Web Services in Mumbai (ap-south-1).
+We use network addresses in memory to limit requests. We do not use advertising or tracking
+SDKs and we do not sell data.</p>
 <h2>Contact</h2>
 <p>Contact OnBusiness through the support details on the app store listing.</p>
 """
@@ -73,7 +73,7 @@ Mumbai (ap-south-1), except the transient ranking step described above.</p>
 
 @router.get("/privacy", response_class=HTMLResponse)
 def privacy() -> HTMLResponse:
-    return _page("Privacy - OnBusiness Tender Match", PRIVACY_BODY)
+    return _page("Privacy - OnBusiness Tenders", PRIVACY_BODY)
 
 
 @router.get("/analysis/{job_id}", response_class=HTMLResponse)
@@ -82,11 +82,11 @@ def analysis_landing(job_id: str, container: Container = Depends(get_container))
     scheme = container.settings.mobile_deep_link_scheme
     link = f"{scheme}://analysis/{job_id}" if _JOB_ID.match(job_id) else f"{scheme}://"
     body = (
-        "<h1>Open in OnBusiness Tender Match</h1>"
-        "<p>This link opens an analysis in the OnBusiness Tender Match app on the phone that started it.</p>"
+        "<h1>Open in OnBusiness Tenders</h1>"
+        "<p>This link opens an analysis in the OnBusiness Tenders app on the phone that started it.</p>"
         f'<p><a href="{html.escape(link, quote=True)}">Open the app</a></p>'
     )
-    response = _page("OnBusiness Tender Match", body)
+    response = _page("OnBusiness Tenders", body)
     response.headers["Cache-Control"] = "no-store"
     return response
 

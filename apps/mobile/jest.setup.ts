@@ -33,6 +33,9 @@ jest.mock('expo-notifications', () => {
     setNotificationHandler: jest.fn(),
     setNotificationChannelAsync: jest.fn(async () => null),
     useLastNotificationResponse: () => state.lastResponse,
+    clearLastNotificationResponse: jest.fn(() => {
+      state.lastResponse = null;
+    }),
     getPermissionsAsync: jest.fn(async () => ({
       status: state.permission,
       granted: state.permission === 'granted',

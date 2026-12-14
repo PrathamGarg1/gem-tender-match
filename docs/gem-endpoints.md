@@ -2,7 +2,7 @@
 
 These endpoints were live-verified by the owner on 12 December 2026 (48,504 open rows, `start` 0, 10 documents on page 1). GeM publishes no stable API documentation, so treat this as a contract that can change. All parsing sits behind typed adapters (`app/gem/listing.py`, `app/gem/client.py`, `app/documents/`) and is covered by schema-drift tests. When an endpoint fails, the system reports it; it never invents another endpoint.
 
-From the build machine's cloud egress, `bidplus.gem.gov.in` resets TLS connections (`SSL_ERROR_SYSCALL`). The owner sees the same from his machine, so GeM likely blocks these egress ranges. Live probes are therefore a deferred check, to be run from the ap-south-1 EC2 instance (Elastic IP) or another Indian egress after deployment. Run `scripts/deploy/gem_probe.sh` (which runs `python -m app.gem.probe --pdf` inside the deployed container through SSM) and record the result in `docs/validation-report.md`.
+On 14 December 2026 a read-only probe from the development machine returned an open listing page, a 29-page main PDF and three buyer attachments. The [release report](release-readiness.md) records the quantity discrepancy found in that sample. Verify the production instance separately because egress can vary.
 
 ## 1. Open tender list
 
@@ -62,7 +62,7 @@ Normalization (`normalize_row`). Fields may be scalars or one-element arrays; un
 | custom_item | `b_is_custom_item` |
 | high_value | `is_high_value` |
 
-Note on `end_at`: values with an explicit `Z` or offset are trusted as given, and naive values are read as Asia/Kolkata. If live Gate A shows that GeM's `Z` values are really IST wall-clock times, set `GEM_END_DATE_Z_IS_IST=true`.
+The listing timestamp for the checked sample matched the main PDF when its trailing Z was treated as an IST wall-clock value. This is the default for GeM listings. The parser respects explicit offsets and converts internal values to UTC.
 
 ## 2. Main tender PDF
 

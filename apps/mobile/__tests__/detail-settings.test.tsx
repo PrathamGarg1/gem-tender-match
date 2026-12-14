@@ -3,6 +3,7 @@ import * as WebBrowser from 'expo-web-browser';
 import { fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
 import type { TenderDetail } from '@onbusiness/api-client';
 import { config } from '../src/config';
+import { requirementText } from '../src/components/RecommendationCard';
 import { jobIdFromNotification } from '../src/notifications';
 import {
   JOB_ID,
@@ -19,6 +20,27 @@ import {
 
 beforeEach(() => {
   resetDevice();
+});
+
+it('keeps the relaxation scope and numeric units visible on shortlists and details', () => {
+  const field = {
+    label: 'Requirement',
+    value: 'Yes',
+    evidence_ids: ['E1'],
+    status: 'found' as const,
+  };
+  expect(
+    requirementText({ ...field, key: 'mse_relaxation_experience', normalized: 'complete' }),
+  ).toBe('Full relaxation (experience)');
+  expect(
+    requirementText({ ...field, key: 'startup_relaxation_turnover', normalized: 'partial' }),
+  ).toBe('Partial relaxation (turnover)');
+  expect(
+    requirementText({ ...field, key: 'epbg_duration_months', normalized: 8, unit: 'months' }),
+  ).toBe('8 months');
+  expect(
+    requirementText({ ...field, key: 'min_turnover_lakh', normalized: 0.5, unit: 'lakh' }),
+  ).toBe('₹0.5 lakh');
 });
 
 function detail(overrides: Partial<TenderDetail> = {}): TenderDetail {
@@ -135,7 +157,24 @@ function detail(overrides: Partial<TenderDetail> = {}): TenderDetail {
 }
 
 describe('tender detail', () => {
-  it('shows labelled facts, incomplete warnings and exact evidence with file and page', async () => {
+  it('keeps an earlier revision out of current terms and contact details', async () => {
+    const api = installApi();
+    const previous = detail();
+    api.tender.mockResolvedValue({
+      ...previous,
+      read_status: 'not_read',
+      flags: { ...previous.flags, stale: true },
+    });
+    await renderRouter('./app', { initialUrl: '/tender/' + encodeURIComponent(bid(1)) });
+    expect(await screen.findByText('Earlier bid version')).toBeTruthy();
+    expect(screen.queryByText('EMD ₹50,000')).toBeNull();
+    expect(screen.queryByText('Partial relaxation')).toBeNull();
+    expect(screen.queryByText(/Nagpur/)).toBeNull();
+    await fireEvent.press(screen.getByLabelText('View earlier details'));
+    expect(screen.getByText('Partial relaxation')).toBeTruthy();
+  });
+
+  it('shows labelled facts, quiet file metadata and exact evidence with file and page', async () => {
     const api = installApi();
     api.tender.mockResolvedValue(detail());
     await renderRouter('./app', { initialUrl: `/tender/${encodeURIComponent(bid(1))}` });
@@ -144,14 +183,10 @@ describe('tender detail', () => {
     expect(screen.getByText('EMD ₹50,000')).toBeTruthy();
     expect(screen.getByText('Partial relaxation')).toBeTruthy();
     expect(
-      screen.getByText('Some scanned pages could not be read. Facts on those pages are missing.'),
-    ).toBeTruthy();
+      screen.queryByText('Some scanned pages could not be read. Facts on those pages are missing.'),
+    ).toBeNull();
     expect(screen.getByText('Rejection risk')).toBeTruthy();
-    expect(
-      screen.getByText(
-        'PDF · 3 pages · 3 read by OCR · 1 unreadable · Partly read: some scanned pages unreadable',
-      ),
-    ).toBeTruthy();
+    expect(screen.getByText('PDF · 3 pages · 3 read by OCR')).toBeTruthy();
 
     expect(screen.queryByText('RO plant 500 LPH qty 2 Nos')).toBeNull();
     await fireEvent.press(screen.getAllByLabelText('Show source (1)')[0]!);

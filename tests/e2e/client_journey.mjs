@@ -50,12 +50,16 @@ check(state.status === 'batch_ready', `job stuck in ${state.status}`);
 summary.processed = state.processed_count;
 
 const best = await api.rank(job.job_id, job.job_token, {
-  service_states: ['Maharashtra'],
+  service_states: ['Maharashtra', 'Uttar Pradesh'],
   capabilities: 'CCTV installation',
 });
-check(best.best_three.length > 0 && best.best_three.length <= 3, 'no best three');
+check(best.recommendations.length === 5, 'expected five ranked tenders');
+check(
+  best.recommendations.every((r) => /CCTV/.test(r.title) && r.why.length > 0),
+  'recommendations must explain the matched CCTV tenders',
+);
 summary.rankStatus = best.status;
-summary.bestThree = best.best_three.length;
+summary.recommendations = best.recommendations.length;
 
 try {
   await api.job(job.job_id, 'x'.repeat(43));

@@ -104,3 +104,23 @@ describe('api client', () => {
     expect((error as ApiClientError).retryable).toBe(true);
   });
 });
+
+it('allows the rank call its own timeout while limiting normal requests', async () => {
+  const api = createApi({
+    baseUrl: 'https://api.example.test',
+    timeoutMs: 5,
+    rankTimeoutMs: 1000,
+    fetch: async (_input, init) => {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, 35);
+        init?.signal?.addEventListener('abort', () => {
+          clearTimeout(timer);
+          reject(new Error('timeout'));
+        });
+      });
+      return jsonResponse(200, { status: 'complete', recommendations: [] });
+    },
+  });
+  await expect(api.live()).rejects.toMatchObject({ code: 'timeout' });
+  await expect(api.rank('job-1', 'token', {})).resolves.toMatchObject({ status: 'complete' });
+});

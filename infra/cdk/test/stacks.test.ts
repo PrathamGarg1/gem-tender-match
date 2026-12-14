@@ -228,7 +228,7 @@ describe('production', () => {
       Scheme: 'internet-facing',
       LoadBalancerAttributes: Match.arrayWith([
         { Key: 'deletion_protection.enabled', Value: 'true' },
-        { Key: 'idle_timeout.timeout_seconds', Value: '120' },
+        { Key: 'idle_timeout.timeout_seconds', Value: '150' },
         { Key: 'routing.http.drop_invalid_header_fields.enabled', Value: 'true' },
       ]),
     });
@@ -316,6 +316,9 @@ describe('production', () => {
     const resources = JSON.stringify(tuning?.Resource);
     expect(resources).toContain(
       'parameter/onbusiness/gem-tender-match/prod/tuning/gem-list-concurrency',
+    );
+    expect(resources).toContain(
+      'parameter/onbusiness/gem-tender-match/prod/tuning/max-candidates-per-job',
     );
     expect(resources).not.toContain('*');
   });

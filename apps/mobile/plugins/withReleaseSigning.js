@@ -2,8 +2,8 @@ const { withAppBuildGradle } = require('expo/config-plugins');
 
 // Signs local release builds with an upload keystore given as Gradle properties
 // (usually ORG_GRADLE_PROJECT_* environment variables, so passwords stay off the
-// command line). Without them the template's behaviour is unchanged, which keeps
-// EAS-managed signing working.
+// command line). With no local signing credentials, leave the release unsigned
+// for managed signing. Never silently use a debug key for release artifacts.
 const RELEASE_CONFIG = `
         release {
             if (findProperty('ONBUSINESS_UPLOAD_STORE_FILE')) {
@@ -20,17 +20,23 @@ const RELEASE_USES_DEBUG = /(release \{[^{}]*?)signingConfig signingConfigs\.deb
 module.exports = function withReleaseSigning(config) {
   return withAppBuildGradle(config, (mod) => {
     let gradle = mod.modResults.contents;
-    if (gradle.includes('ONBUSINESS_UPLOAD_STORE_FILE')) return mod;
+    const localSigning =
+      "if (findProperty('ONBUSINESS_UPLOAD_STORE_FILE')) { signingConfig signingConfigs.release }";
+    if (gradle.includes('ONBUSINESS_UPLOAD_STORE_FILE')) {
+      // A second prebuild may encounter a previously generated release block.
+      mod.modResults.contents = gradle.replace(
+        "signingConfig findProperty('ONBUSINESS_UPLOAD_STORE_FILE') ? signingConfigs.release : signingConfigs.debug",
+        localSigning,
+      );
+      return mod;
+    }
     if (!DEBUG_CONFIG.test(gradle) || !RELEASE_USES_DEBUG.test(gradle)) {
       throw new Error(
         'withReleaseSigning: app/build.gradle no longer matches the expected template.',
       );
     }
     gradle = gradle.replace(DEBUG_CONFIG, `$1${RELEASE_CONFIG}`);
-    gradle = gradle.replace(
-      RELEASE_USES_DEBUG,
-      "$1signingConfig findProperty('ONBUSINESS_UPLOAD_STORE_FILE') ? signingConfigs.release : signingConfigs.debug",
-    );
+    gradle = gradle.replace(RELEASE_USES_DEBUG, '$1' + localSigning);
     mod.modResults.contents = gradle;
     return mod;
   });

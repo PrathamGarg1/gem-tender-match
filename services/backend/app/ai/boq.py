@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import math
 import re
+from decimal import Decimal
 from typing import Any
 
 from app.ai.evidence import EvidenceSet
@@ -10,18 +12,24 @@ from app.ai.evidence import EvidenceSet
 MAX_BOQ_ROWS = 2000
 
 _ITEM = re.compile(
-    r"^(item|items|item name|item description|description|product|product name|particulars|name of item|material|specification)\b",
+    r"^(?:item (?:name|title|description)|description|product name|particulars|name of (?:the )?item|"
+    r"material description|specification)\b|^(?:items?|product|material)$",
     re.IGNORECASE,
 )
 _QTY = re.compile(
-    r"^(qty|quantity|quantities|qty\.|no\.? of units|total quantity|req(?:uired)? qty)\b", re.IGNORECASE
+    r"^(?:(?:item|total|req(?:uired)?)\s+)?(?:qty|quantity|quantities|no\.? of units)\b", re.IGNORECASE
 )
-_UNIT = re.compile(r"^(unit|units|uom|unit of measure(?:ment)?)\b", re.IGNORECASE)
+_UNIT = re.compile(r"^(units?|uom|unit of measure(?:ment)?)$", re.IGNORECASE)
+_DAYS = re.compile(r"^delivery\s+(?:period\s*)?(?:\(\s*)?(?:in\s+)?(?:number\s+of\s+)?days\b", re.IGNORECASE)
+
+
+def _heading(text: str) -> str:
+    return re.sub(r"[\s_]+", " ", text).strip(" :")
 
 
 def _column(keys: list[str], pattern: re.Pattern[str]) -> str | None:
     for key in keys:
-        if pattern.match(key.strip()):
+        if pattern.match(_heading(key)):
             return key
     return None
 
@@ -33,7 +41,8 @@ def _quantity(value: Any) -> float | None:
     if not match:
         return None
     try:
-        return float(match.group(1).replace(",", ""))
+        parsed = float(match.group(1).replace(",", ""))
+        return parsed if math.isfinite(parsed) else None
     except ValueError:
         return None
 
@@ -52,13 +61,16 @@ def parse_boq(evidence: EvidenceSet) -> tuple[list[dict[str, Any]], bool]:
                 line_for.setdefault((None, line.row), line.evidence_id)
         for record in source.table_rows:
             keys = [k for k in record if not k.startswith("_")]
-            item_col = _column(keys, _ITEM)
+            names = [key for key in keys if _ITEM.match(_heading(key))]
+            # A GeM export starts with Item Number, Item Title, Item Description,
+            # Item Quantity. Never use the serial number or quantity as the product.
+            names.sort(key=lambda key: _heading(key).lower() not in ("item title", "item name"))
             qty_col = _column(keys, _QTY)
-            if item_col is None or qty_col is None:
+            if not names or qty_col is None:
                 continue
-            name = str(record.get(item_col) or "").strip()
+            name = next((str(record[k]).strip() for k in names if str(record.get(k) or "").strip()), "")
             quantity = _quantity(record.get(qty_col))
-            if not name or quantity is None:
+            if not name or quantity is None or re.fullmatch(r"(?:grand\s+)?total", name, re.IGNORECASE):
                 continue
             unit_col = _column(keys, _UNIT)
             unit = str(record.get(unit_col) or "").strip() or None if unit_col else None
@@ -67,7 +79,12 @@ def parse_boq(evidence: EvidenceSet) -> tuple[list[dict[str, Any]], bool]:
                 unit = tail.group(1) if tail else None
             row_no = record.get("_row")
             sheet = record.get("_sheet")
-            evidence_id = line_for.get((sheet, row_no)) or line_for.get((None, row_no)) if row_no else None
+            evidence_id = line_for.get((sheet, row_no)) if isinstance(row_no, int) else None
+            if not evidence_id and sheet == "csv" and isinstance(row_no, int):
+                evidence_id = line_for.get((None, row_no))
+            day_col = _column(keys, _DAYS)
+            days = str(record.get(day_col) or "").strip() if day_col else ""
+            duration = re.fullmatch(r"([0-9]{1,5})(?:\s+days?)?", days, re.IGNORECASE)
             if len(rows_out) >= MAX_BOQ_ROWS:
                 truncated = True
                 break
@@ -78,6 +95,40 @@ def parse_boq(evidence: EvidenceSet) -> tuple[list[dict[str, Any]], bool]:
                     "unit": unit,
                     "evidence_ids": [evidence_id] if evidence_id else [],
                     "source": "boq",
+                    **({"delivery_days": int(duration[1])} if duration else {}),
                 }
             )
     return rows_out, truncated
+
+
+def quantity_conflict(
+    evidence: EvidenceSet, rows: list[dict[str, Any]], requirements: list[dict[str, Any]], truncated: bool
+) -> dict[str, Any] | None:
+    """Compare one complete, single-unit GeM BoQ against the printed total.
+
+    A partial table, multiple schedules or mixed units cannot establish a disagreement.
+    Preserve both totals with their sources instead of silently changing either one.
+    """
+    if truncated or not rows:
+        return None
+    total = next((r for r in requirements if r["key"] == "total_quantity" and r["status"] == "found"), None)
+    if total is None or not isinstance(total["normalized"], int | float):
+        return None
+    tables = [s for s in evidence.sources if s.table_rows]
+    if len(tables) != 1 or tables[0].error_code or len(tables[0].table_rows) != len(rows):
+        return None
+    columns = {_heading(k).lower() for k in tables[0].table_rows[0]}
+    if not {"item number", "item title", "item quantity", "unit of measure"} <= columns:
+        return None
+    units = {str(r.get("unit") or "").lower() for r in rows}
+    if len(units) != 1 or "" in units or any(not r["evidence_ids"] for r in rows):
+        return None
+    paper = Decimal(str(total["normalized"]))
+    computed = sum((Decimal(str(r["quantity"])) for r in rows), Decimal(0))
+    if computed == paper:
+        return None
+    return {
+        "field": "Total quantity",
+        "values": [f"{paper:,f} in the bid document", f"{computed.normalize():,f} across the BoQ rows"],
+        "evidence_ids": [*total["evidence_ids"], *(i for r in rows for i in r["evidence_ids"])],
+    }

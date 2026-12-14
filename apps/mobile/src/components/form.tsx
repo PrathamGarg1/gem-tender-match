@@ -5,8 +5,9 @@ import { AppText } from './ui';
 export function Field({
   label,
   help,
+  error,
   ...input
-}: TextInputProps & { label: string; help?: string }) {
+}: TextInputProps & { label: string; help?: string; error?: string }) {
   const { colors, spacing, radius, type, minTouch } = useTheme();
   return (
     <View style={{ gap: spacing.xs }}>
@@ -22,9 +23,10 @@ export function Field({
         placeholderTextColor={colors.textSecondary}
         {...input}
         style={{
-          minHeight: minTouch + 4,
+          minHeight: input.multiline ? 86 : minTouch + 4,
+          textAlignVertical: input.multiline ? 'top' : 'center',
           borderWidth: 1,
-          borderColor: colors.borderStrong,
+          borderColor: error ? colors.danger : colors.border,
           borderRadius: radius.md,
           paddingHorizontal: spacing.md,
           paddingVertical: spacing.sm,
@@ -33,6 +35,11 @@ export function Field({
           fontSize: type.body.fontSize,
         }}
       />
+      {error ? (
+        <AppText variant="caption" tone="danger" accessibilityRole="alert">
+          {error}
+        </AppText>
+      ) : null}
     </View>
   );
 }
@@ -69,11 +76,11 @@ export function TriChoice({
               testID={testID ? `${testID}-${opt.label}` : undefined}
               accessibilityRole="radio"
               accessibilityLabel={`${label}: ${opt.label}`}
-              accessibilityState={{ selected }}
+              accessibilityState={{ selected, checked: selected }}
               onPress={() => onChange(opt.value)}
               style={({ pressed }) => ({
                 flex: 1,
-                minHeight: minTouch,
+                minHeight: Math.max(minTouch, 48),
                 alignItems: 'center',
                 justifyContent: 'center',
                 borderRadius: radius.md,
@@ -117,8 +124,9 @@ export function Chip({
       accessibilityState={{ checked: selected }}
       onPress={onPress}
       style={({ pressed }) => ({
-        minHeight: minTouch,
+        minHeight: Math.max(minTouch, 48),
         justifyContent: 'center',
+        maxWidth: '100%',
         paddingHorizontal: spacing.md,
         borderRadius: radius.pill,
         borderWidth: 1,

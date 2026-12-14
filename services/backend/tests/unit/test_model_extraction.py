@@ -443,3 +443,104 @@ def test_live_smoke_reply_fully_validates() -> None:
     assert (len(result.items), len(result.places), len(result.special), result.dropped) == (1, 2, 4, 0)
     assert result.items[0]["evidence_ids"] == ["E3"]
     assert "PWNED" not in json.dumps(result.as_json())
+
+
+def test_official_boq_columns_use_title_quantity_delivery_and_the_correct_row() -> None:
+    from app.documents.extract import extract_delimited
+
+    extracted = extract_delimited(
+        b"Item Number,Item Title,Item Description,Item Quantity,Unit of Measure,Consignee ID,Delivery Period (In number of days)\n"
+        b'1,RO plant,With commissioning,"1,200",pieces,Test,15\n'
+        b"2,,Filter cartridge,90,pieces,Test,20 days\n"
+        b"3,Grand total,,1290,pieces,Test,\n",
+        "csv",
+    )
+    sheet = SourceDocument(
+        "a",
+        "attachment",
+        1,
+        "u",
+        "items.csv",
+        "csv",
+        "extracted",
+        extracted.lines,
+        table_rows=extracted.table_rows,
+    )
+    evidence = build_evidence([sheet])
+    rows, truncated = parse_boq(evidence)
+    assert not truncated
+    assert [(r["name"], r["quantity"], r["unit"], r["delivery_days"], r["evidence_ids"]) for r in rows] == [
+        ("RO plant", 1200, "pieces", 15, ["E2"]),
+        ("Filter cartridge", 90, "pieces", 20, ["E3"]),
+    ]
+
+
+def test_boq_skips_serial_only_and_never_uses_unit_rate_as_unit() -> None:
+    sheet = SourceDocument(
+        "x",
+        "attachment",
+        1,
+        "u",
+        "items.xlsx",
+        "xlsx",
+        "extracted",
+        [SourceLine(text="1 | 40", sheet="S", row=2), SourceLine(text="Pump | 5 | 1200", sheet="S", row=3)],
+        table_rows=[
+            {"_sheet": "S", "_row": 2, "Item Number": "1", "Item Quantity": "40"},
+            {"_sheet": "S", "_row": 3, "Item": "Pump", "Item_Qty": "5", "Unit Rate": "1200"},
+        ],
+    )
+    rows, _ = parse_boq(build_evidence([sheet]))
+    assert len(rows) == 1 and rows[0]["name"] == "Pump" and rows[0]["unit"] is None
+
+
+def test_quantity_conflict_preserves_both_sources_and_ignores_partial_tables() -> None:
+    from app.ai.boq import quantity_conflict
+
+    header = {"Item Number": "1", "Item Title": "Filters", "Item Quantity": "8", "Unit of Measure": "Nos"}
+    sheet = SourceDocument(
+        "b",
+        "attachment",
+        1,
+        "u",
+        "boq.csv",
+        "csv",
+        "extracted",
+        [SourceLine(text="1 | Filters | 8 | Nos", row=2), SourceLine(text="2 | Pumps | 12 | Nos", row=3)],
+        table_rows=[header, {**header, "Item Number": "2", "Item Title": "Pumps", "Item Quantity": "12"}],
+    )
+    evidence = build_evidence([source("m", "main", 0, ["Total quantity: 25"]), sheet])
+    rules = [{"key": "total_quantity", "normalized": 25, "status": "found", "evidence_ids": ["E1"]}]
+    rows = [
+        {"name": "Filters", "quantity": 8.0, "unit": "Nos", "evidence_ids": ["E2"]},
+        {"name": "Pumps", "quantity": 12.0, "unit": "Nos", "evidence_ids": ["E3"]},
+    ]
+    assert quantity_conflict(evidence, rows, rules, False) == {
+        "field": "Total quantity",
+        "values": ["25 in the bid document", "20 across the BoQ rows"],
+        "evidence_ids": ["E1", "E2", "E3"],
+    }
+    assert quantity_conflict(evidence, rows, rules, True) is None
+    assert quantity_conflict(evidence, rows[:1], rules, False) is None
+    assert quantity_conflict(evidence, rows, [{**rules[0], "normalized": 20}], False) is None
+    rows[0]["unit"] = "L"
+    assert quantity_conflict(evidence, rows, rules, False) is None
+
+
+def test_evidence_preserves_late_terms_in_source_order_even_after_an_oversized_line() -> None:
+    main = source(
+        "m",
+        "main",
+        0,
+        ["Bid number 123", "x" * 50_000]
+        + ["Table row"] * 120
+        + ["Buyer added conditions", "OEM authorization is mandatory", "Submit with offer"],
+    )
+    evidence = build_evidence([main, source("a", "attachment", 1, ["Other specification"])])
+    selected = budget_evidence(evidence, header_lines=2, max_source_chars=210, max_total_chars=400)
+    assert selected.truncated and 2 not in selected.supplied_ids
+    assert {1, 123, 124, 125, 126} <= selected.supplied_ids
+    assert selected.text.index("[1]") < selected.text.index("[123]") < selected.text.index("[126]")
+    assert len(selected.text) <= selected.chars <= 400
+    tiny = budget_evidence(evidence, max_total_chars=10)
+    assert tiny.truncated and not tiny.supplied_ids and not tiny.text

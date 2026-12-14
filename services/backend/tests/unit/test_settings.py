@@ -10,6 +10,7 @@ from app.config.settings import Settings
 
 PRODUCTION: dict[str, Any] = {
     "app_env": "production",
+    "cognito_domain": "login.example.test",
     "s3_bucket": "onbusiness-data",
     "cognito_user_pool_id": "ap-south-1_Pool",
     "cognito_app_client_id": "client",
@@ -31,7 +32,16 @@ def test_gem_end_dates_are_ist_wall_clocks() -> None:
     assert Settings(_env_file=None, app_env="test").gem_end_date_z_is_ist is True
 
 
-@pytest.mark.parametrize("missing", ["s3_bucket", "job_token_hmac_secret_arn"])
+@pytest.mark.parametrize(
+    "missing",
+    [
+        "s3_bucket",
+        "job_token_hmac_secret_arn",
+        "cognito_domain",
+        "cognito_app_client_id",
+        "cognito_user_pool_id",
+    ],
+)
 def test_production_requires_deployed_resources(missing: str) -> None:
     with pytest.raises(ValidationError, match=missing):
         make(**{missing: None})
@@ -42,6 +52,8 @@ def test_production_requires_deployed_resources(missing: str) -> None:
     [
         ({"job_token_hmac_secret": "x" * 40}, "direct HMAC secret values"),
         ({"gem_allow_insecure_test_hosts": True}, "gem_allow_insecure_test_hosts"),
+        ({"cognito_jwks_url": "http://example.test"}, "must be HTTPS"),
+        ({"cognito_domain": "broken;domain"}, "cognito_domain"),
         ({"embedding_model_dir": None}, "EMBEDDING_MODEL_DIR"),
     ],
 )

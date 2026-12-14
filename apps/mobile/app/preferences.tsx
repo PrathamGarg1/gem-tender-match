@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import * as Crypto from 'expo-crypto';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { ApiClientError } from '@onbusiness/api-client';
 import {
   EMPTY_PREFERENCES,
@@ -14,223 +14,318 @@ import { Chip, Field, TriChoice, parseWholeNumber } from '../src/components/form
 import { AppButton, AppText, Banner, Card, Skeleton } from '../src/components/ui';
 import { registerForJobNotifications } from '../src/notifications';
 import { loadPreferences, saveJob, savePreferences } from '../src/storage';
+import { finishShortlist, pendingShortlist, prepareShortlist } from '../src/shortlist';
 import { useTheme } from '../src/theme';
 
 const CAPABILITY_LIMIT = 300;
-
-function numberText(value: number | null): string {
-  return value === null ? '' : String(value);
+function invalid(text: string, max: number) {
+  if (!text.trim()) return false;
+  const n = parseWholeNumber(text);
+  return n === null || n > max;
+}
+function message(e: unknown) {
+  if (!(e instanceof ApiClientError)) return 'Could not save on this device. Please try again.';
+  const wait =
+    e.status === 429 && e.retryAfterSeconds
+      ? ' (try again in about ' + Math.ceil(e.retryAfterSeconds / 60) + ' min)'
+      : '';
+  return friendlyError(e.code) + wait;
 }
 
 export default function Preferences() {
   const api = useApi();
   const router = useRouter();
-  const { spacing } = useTheme();
+  const { spacing, colors } = useTheme();
   const params = useLocalSearchParams<{ q?: string }>();
-  const query = (params.q ?? '').trim();
+  const query = typeof params.q === 'string' ? params.q.trim() : '';
   const [prefs, setPrefs] = useState<LocalSellerPreferences | null>(null);
-  const [emdText, setEmdText] = useState('');
-  const [turnoverText, setTurnoverText] = useState('');
-  const [experienceText, setExperienceText] = useState('');
-  const [showAllStates, setShowAllStates] = useState(false);
+  const [emd, setEmd] = useState('');
+  const [turnover, setTurnover] = useState('');
+  const [years, setYears] = useState('');
+  const [statesOpen, setStatesOpen] = useState(false);
+  const [stateFilter, setStateFilter] = useState('');
   const [advanced, setAdvanced] = useState(false);
   const [busy, setBusy] = useState(false);
+  const saving = useRef(false);
+  const live = useRef(false);
   const [error, setError] = useState<string | null>(null);
-  const idempotencyKey = useRef<string>(Crypto.randomUUID());
+  const [started, setStarted] = useState(false);
+  const [failedLoad, setFailedLoad] = useState(false);
+  const [loadAttempt, reload] = useState(0);
 
   useEffect(() => {
-    void loadPreferences().then((p) => {
-      setPrefs(p);
-      setEmdText(numberText(p.max_emd_inr));
-      setTurnoverText(numberText(p.turnover_lakh));
-      setExperienceText(numberText(p.experience_years));
-      setAdvanced(p.turnover_lakh !== null || p.experience_years !== null);
-    });
-  }, []);
+    live.current = true;
+    let active = true;
+    setFailedLoad(false);
+    void loadPreferences()
+      .then((p) => {
+        if (!active) return;
+        setPrefs(p);
+        setEmd(p.max_emd_inr?.toString() ?? '');
+        setTurnover(p.turnover_lakh?.toString() ?? '');
+        setYears(p.experience_years?.toString() ?? '');
+        setAdvanced(p.turnover_lakh !== null || p.experience_years !== null);
+      })
+      .catch(() => {
+        if (active) setFailedLoad(true);
+      });
+    const pending = pendingShortlist(api, query);
+    if (pending)
+      void pending.then(
+        (job) => {
+          if (active) setStarted(Boolean(job));
+        },
+        (e) => {
+          if (active && !saving.current) setError(message(e));
+        },
+      );
+    return () => {
+      live.current = false;
+      active = false;
+    };
+  }, [api, query, loadAttempt]);
 
-  const visibleStates = useMemo(() => {
-    if (!prefs) return [];
-    if (showAllStates) return INDIAN_STATES_AND_UTS;
-    const selected = new Set(prefs.service_states);
-    return INDIAN_STATES_AND_UTS.filter((s, i) => selected.has(s) || i < 8);
-  }, [prefs, showAllStates]);
-
+  if (failedLoad)
+    return (
+      <View style={{ padding: spacing.md }}>
+        <Banner
+          tone="danger"
+          message="Your saved profile could not be opened."
+          action={{ label: 'Try again', onPress: () => reload((n) => n + 1) }}
+        />
+      </View>
+    );
   if (!prefs) return <Skeleton lines={6} testID="prefs-skeleton" />;
-
   const update = (patch: Partial<LocalSellerPreferences>) => setPrefs({ ...prefs, ...patch });
-  const toggleState = (state: string) =>
-    update({
-      service_states: prefs.service_states.includes(state)
-        ? prefs.service_states.filter((s) => s !== state)
-        : [...prefs.service_states, state],
-    });
-
-  const collect = (): LocalSellerPreferences => ({
-    ...EMPTY_PREFERENCES,
-    ...prefs,
-    capabilities: prefs.capabilities.slice(0, CAPABILITY_LIMIT),
-    max_emd_inr: parseWholeNumber(emdText),
-    turnover_lakh: advanced ? parseWholeNumber(turnoverText) : null,
-    experience_years: advanced ? parseWholeNumber(experienceText) : null,
-  });
+  const selected = prefs.service_states;
+  const states = statesOpen
+    ? INDIAN_STATES_AND_UTS.filter((s) =>
+        s.toLowerCase().includes(stateFilter.trim().toLowerCase()),
+      )
+    : selected;
+  const invalidEmd = invalid(emd, 10_000_000_000);
+  const invalidTurnover = invalid(turnover, 10_000_000);
+  const invalidYears = invalid(years, 100);
+  const disabled = invalidEmd || invalidTurnover || invalidYears;
 
   const submit = async () => {
+    if (disabled || saving.current) return;
+    saving.current = true;
     setBusy(true);
     setError(null);
-    const final = collect();
     try {
+      const final: LocalSellerPreferences = {
+        ...EMPTY_PREFERENCES,
+        ...prefs,
+        capabilities: prefs.capabilities.trim().slice(0, CAPABILITY_LIMIT),
+        max_emd_inr: parseWholeNumber(emd),
+        turnover_lakh: parseWholeNumber(turnover),
+        experience_years: parseWholeNumber(years),
+      };
       await savePreferences(final);
+      if (!live.current) return;
       if (!query) {
-        router.back();
+        router.canGoBack() ? router.back() : router.replace('/');
         return;
       }
-      const response = await api.search(
-        { query, limit: 50, start_analysis: true },
-        idempotencyKey.current,
-      );
-      const job = response.analysis_job;
-      if (!job) {
-        setError('Analysis could not be started. Please try again.');
-        return;
-      }
+      const job = await prepareShortlist(api, query);
+      if (!live.current) return;
       await saveJob({
-        jobId: job.job_id,
-        token: job.job_token,
-        query,
-        createdAt: new Date().toISOString(),
-        expiresAt: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
+        ...job,
+        preferences: final,
+        awaitingPreferences: false,
+        includeSearchIntent: true,
       });
-      router.replace(`/analysis/${encodeURIComponent(job.job_id)}`);
-      void registerForJobNotifications(api, job.job_id, job.job_token, { prompt: true });
+      finishShortlist(query);
+      if (!live.current) return;
+      router.replace('/analysis/' + encodeURIComponent(job.jobId));
+      void registerForJobNotifications(api, job.jobId, job.token, { prompt: true });
     } catch (e) {
-      const err = e instanceof ApiClientError ? e : null;
-      const wait = err?.retryAfterSeconds
-        ? ` (try again in about ${Math.ceil(err.retryAfterSeconds / 60)} min)`
-        : '';
-      setError(`${friendlyError(err?.code)}${err?.status === 429 ? wait : ''}`);
-      if (err && err.code !== 'idempotency_in_progress')
-        idempotencyKey.current = Crypto.randomUUID();
+      if (live.current) setError(message(e));
     } finally {
-      setBusy(false);
+      saving.current = false;
+      if (live.current) setBusy(false);
     }
   };
 
-  const emdInvalid = emdText.trim() !== '' && parseWholeNumber(emdText) === null;
-
   return (
-    <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      style={{ flex: 1 }}
+    <SafeAreaView
+      style={{ flex: 1, backgroundColor: colors.background }}
+      edges={['bottom', 'left', 'right']}
     >
-      <ScrollView
-        testID="prefs-scroll"
-        contentContainerStyle={{ padding: spacing.md, gap: spacing.lg, paddingBottom: spacing.xxl }}
-        keyboardShouldPersistTaps="handled"
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={{ flex: 1 }}
       >
-        <Banner
-          tone="info"
-          title="Stays on your phone"
-          message="These answers are saved only on this device. When you ask for matches they are sent once, over an encrypted connection, to Amazon Bedrock in the United States (us-east-1) to rank tenders, and are not saved by us. Do not enter personal information, names, phone numbers, email addresses or confidential customer details."
-        />
-
-        <View style={{ gap: spacing.sm }}>
-          <AppText variant="label">States you can serve</AppText>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-            {visibleStates.map((s) => (
-              <Chip
-                key={s}
-                label={s}
-                selected={prefs.service_states.includes(s)}
-                onPress={() => toggleState(s)}
-              />
-            ))}
+        <ScrollView
+          testID="prefs-scroll"
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{
+            width: '100%',
+            maxWidth: 760,
+            alignSelf: 'center',
+            padding: spacing.md,
+            gap: spacing.md,
+            paddingBottom: spacing.xl,
+          }}
+        >
+          <View style={{ gap: spacing.sm }}>
+            <AppText variant="display" accessibilityRole="header">
+              {query ? 'Personalise your matches' : 'Business profile'}
+            </AppText>
+            {query ? (
+              <AppText variant="headline" tone="accent">
+                {query}
+              </AppText>
+            ) : null}
+            <AppText variant="callout" tone="secondary">
+              {started ? 'Document checks have started. ' : ''}All answers are optional. Add what
+              matters to your business.
+            </AppText>
           </View>
-          <AppButton
-            kind="ghost"
-            label={showAllStates ? 'Show fewer states' : 'Show all states and union territories'}
-            onPress={() => setShowAllStates(!showAllStates)}
-          />
-        </View>
-
-        <Field
-          testID="capabilities-input"
-          label="What you can supply or do"
-          help="One or two lines, for example: RO plants up to 2000 LPH with installation."
-          value={prefs.capabilities}
-          onChangeText={(text) => update({ capabilities: text.slice(0, CAPABILITY_LIMIT) })}
-          maxLength={CAPABILITY_LIMIT}
-          multiline
-        />
-
-        <Field
-          testID="emd-input"
-          label="Maximum EMD you can pay (₹)"
-          help="Leave blank if you have no limit."
-          value={emdText}
-          onChangeText={setEmdText}
-          keyboardType="number-pad"
-          inputMode="numeric"
-        />
-        {emdInvalid ? (
-          <Banner tone="caution" message="Enter the EMD as a whole number of rupees." />
-        ) : null}
-
-        <TriChoice
-          testID="startup"
-          label="DPIIT-recognised startup?"
-          value={prefs.dpiit_startup}
-          onChange={(v) => update({ dpiit_startup: v })}
-        />
-        <TriChoice
-          testID="mse"
-          label="Registered MSE?"
-          value={prefs.mse}
-          onChange={(v) => update({ mse: v })}
-        />
-
-        <Card>
-          <AppButton
-            kind="ghost"
-            icon={advanced ? 'chevron-up' : 'chevron-down'}
-            label={
-              advanced ? 'Hide turnover and experience' : 'Add turnover and experience (optional)'
-            }
-            onPress={() => setAdvanced(!advanced)}
-          />
-          {advanced ? (
-            <View style={{ gap: spacing.md }}>
-              <Field
-                testID="turnover-input"
-                label="Average annual turnover (₹ lakh)"
-                value={turnoverText}
-                onChangeText={setTurnoverText}
-                keyboardType="number-pad"
-                inputMode="numeric"
-              />
-              <Field
-                testID="experience-input"
-                label="Years of experience"
-                value={experienceText}
-                onChangeText={setExperienceText}
-                keyboardType="number-pad"
-                inputMode="numeric"
+          <Card style={{ gap: spacing.md }}>
+            <AppText variant="headline" accessibilityRole="header">
+              Supply and delivery
+            </AppText>
+            <Field
+              testID="capabilities-input"
+              label="What can you supply?"
+              help="Include capacity, installation or service limits."
+              placeholder="RO plants up to 2,000 LPH with installation"
+              multiline
+              maxLength={CAPABILITY_LIMIT}
+              value={prefs.capabilities}
+              onChangeText={(text) => update({ capabilities: text.slice(0, CAPABILITY_LIMIT) })}
+            />
+            <View style={{ gap: spacing.sm }}>
+              <AppText variant="label">States you can serve</AppText>
+              <AppText variant="caption" tone="secondary">
+                {selected.length
+                  ? selected.length + ' selected. Tap again to remove.'
+                  : 'All locations included until you choose a state.'}
+              </AppText>
+              {statesOpen ? (
+                <Field
+                  testID="state-search"
+                  label="Find a state or union territory"
+                  placeholder="Search locations"
+                  value={stateFilter}
+                  onChangeText={setStateFilter}
+                  autoCorrect={false}
+                />
+              ) : null}
+              {states.length ? (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
+                  {states.map((s) => (
+                    <Chip
+                      key={s}
+                      label={s}
+                      selected={selected.includes(s)}
+                      onPress={() =>
+                        update({
+                          service_states: selected.includes(s)
+                            ? selected.filter((v) => v !== s)
+                            : [...selected, s],
+                        })
+                      }
+                    />
+                  ))}
+                </View>
+              ) : statesOpen ? (
+                <AppText tone="secondary">No matching location.</AppText>
+              ) : null}
+              <AppButton
+                kind="secondary"
+                icon={statesOpen ? 'checkmark' : 'location-outline'}
+                label={
+                  statesOpen ? 'Done selecting locations' : 'Show all states and union territories'
+                }
+                onPress={() => {
+                  setStatesOpen(!statesOpen);
+                  setStateFilter('');
+                }}
               />
             </View>
-          ) : null}
-        </Card>
-
-        {error ? <Banner testID="prefs-error" tone="danger" message={error} /> : null}
-
-        <AppButton
-          testID="prefs-submit"
-          kind="positive"
-          icon={query ? 'sparkles-outline' : 'save-outline'}
-          label={query ? 'Save and find my best matches' : 'Save preferences'}
-          busy={busy}
-          disabled={emdInvalid}
-          onPress={() => void submit()}
-        />
-      </ScrollView>
-    </KeyboardAvoidingView>
+          </Card>
+          <Card style={{ gap: spacing.md }}>
+            <AppText variant="headline" accessibilityRole="header">
+              Bid eligibility
+            </AppText>
+            <Field
+              testID="emd-input"
+              label="Maximum EMD (₹)"
+              help="The earnest money deposit you can pay. Leave blank for no limit."
+              placeholder="e.g. 1,00,000"
+              value={emd}
+              onChangeText={setEmd}
+              keyboardType="number-pad"
+              inputMode="numeric"
+              error={invalidEmd ? 'Use whole rupees from 0 to 10,00,00,00,000.' : undefined}
+            />
+            <TriChoice
+              testID="startup"
+              label="DPIIT-recognised startup?"
+              value={prefs.dpiit_startup}
+              onChange={(v) => update({ dpiit_startup: v })}
+            />
+            <TriChoice
+              testID="mse"
+              label="Registered micro or small enterprise (MSE)?"
+              value={prefs.mse}
+              onChange={(v) => update({ mse: v })}
+            />
+            <AppButton
+              kind="ghost"
+              icon={advanced ? 'chevron-up' : 'chevron-down'}
+              label={
+                advanced ? 'Hide turnover and experience' : 'Add turnover and experience (optional)'
+              }
+              disabled={invalidYears || invalidTurnover}
+              onPress={() => setAdvanced(!advanced)}
+            />
+            {advanced ? (
+              <View style={{ gap: spacing.md }}>
+                <Field
+                  testID="turnover-input"
+                  label="Average annual turnover (₹ lakh)"
+                  value={turnover}
+                  onChangeText={setTurnover}
+                  keyboardType="number-pad"
+                  inputMode="numeric"
+                  error={
+                    invalidTurnover ? 'Enter a whole number up to 1,00,00,000 lakh.' : undefined
+                  }
+                />
+                <Field
+                  testID="experience-input"
+                  label="Years of experience"
+                  value={years}
+                  onChangeText={setYears}
+                  keyboardType="number-pad"
+                  inputMode="numeric"
+                  error={invalidYears ? 'Enter a whole number between 0 and 100.' : undefined}
+                />
+              </View>
+            ) : null}
+          </Card>
+          <AppText variant="caption" tone="secondary">
+            {Platform.OS === 'web'
+              ? 'This preview keeps your profile in memory until reload.'
+              : 'Your profile is saved on this device.'}{' '}
+            When you confirm a shortlist, our server sends the search and your answers to Amazon
+            Bedrock in the US for ranking. Leave out personal and confidential details.
+          </AppText>
+          {error ? <Banner testID="prefs-error" tone="danger" message={error} /> : null}
+          <AppButton
+            testID="prefs-submit"
+            icon={query ? 'sparkles-outline' : 'save-outline'}
+            label={query ? 'Show my best matches' : 'Save preferences'}
+            busy={busy}
+            disabled={disabled}
+            onPress={() => void submit()}
+          />
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 }

@@ -32,7 +32,7 @@ class Settings(BaseSettings):
     bedrock_region: str = "us-east-1"
     bedrock_model_id: str = DEFAULT_BEDROCK_MODEL_ID
     bedrock_extraction_max_tokens: int = 2048
-    bedrock_rank_max_tokens: int = 1536
+    bedrock_rank_max_tokens: int = 3072
     bedrock_concurrency: int = Field(default=8, ge=1, le=16)
     bedrock_daily_input_token_limit: int = 20_000_000
     bedrock_daily_output_token_limit: int = 2_000_000
@@ -57,7 +57,7 @@ class Settings(BaseSettings):
     cognito_region: str = "ap-south-1"
     cognito_user_pool_id: str | None = None
     cognito_app_client_id: str | None = None
-    cognito_domain: str | None = None
+    cognito_domain: str | None = Field(default=None, pattern=r"^[A-Za-z0-9.-]+$")
     cognito_jwks_url: str | None = None
 
     api_public_url: str = "http://localhost:8000"
@@ -99,6 +99,8 @@ class Settings(BaseSettings):
     gem_max_zip_ratio: int = 100
     gem_connect_timeout_s: float = 10.0
     gem_read_timeout_s: float = 60.0
+    # httpx read timeout is per chunk. Also bound the entire download, including retries.
+    gem_document_timeout_s: float = Field(default=180.0, gt=0, le=900)
     gem_circuit_cooldown_s: int = 1800
     gem_extra_approved_hosts: str = ""
     # GeM's final_end_date_sort values ending in Z are IST wall-clock times, confirmed
@@ -143,14 +145,28 @@ class Settings(BaseSettings):
     trusted_proxy_hops: int = 1
 
     job_ttl_hours: int = 24
-    max_candidates_per_job: int = 30
-    batch_size: int = 10
+    # Keep the previous initial and maximum production read counts. A
+    # development fixture can exercise the entire 50-result path in one batch.
+    max_candidates_per_job: int = Field(
+        default_factory=lambda data: 30 if data.get("app_env") == "production" else 50, ge=1, le=50
+    )
+    batch_size: int = Field(
+        default_factory=lambda data: 10 if data.get("app_env") == "production" else 50, ge=1, le=50
+    )
     strong_match_min_score: int = 70
     retry_delays_s: str = "60,600,3600"
     lease_seconds: int = 120
     worker_poll_interval_s: float = 1.0
     deep_read_max_age_hours: int = 24
     catalog_resume_max_age_hours: int = 24
+    catalog_daily_refresh_hour_ist: int | None = Field(default=None, ge=-1, le=23)
+
+    @property
+    def daily_refresh_hour_ist(self) -> int | None:
+        hour = self.catalog_daily_refresh_hour_ist
+        if hour is None:
+            return 5 if self.app_env == "production" else None
+        return hour if hour >= 0 else None
 
     metrics_namespace: str = "OnBusinessGem"
     # CloudWatch agent EMF listener, for example udp://127.0.0.1:25888. Unset disables metrics.
@@ -176,6 +192,9 @@ class Settings(BaseSettings):
                 name
                 for name in (
                     "s3_bucket",
+                    "cognito_domain",
+                    "cognito_user_pool_id",
+                    "cognito_app_client_id",
                     "job_token_hmac_secret_arn",
                     "request_hmac_secret_arn",
                 )
@@ -187,6 +206,8 @@ class Settings(BaseSettings):
                 raise ValueError("direct HMAC secret values are not allowed in production")
             if self.gem_allow_insecure_test_hosts:
                 raise ValueError("gem_allow_insecure_test_hosts is not allowed in production")
+            if self.cognito_jwks_url and not self.cognito_jwks_url.startswith("https://"):
+                raise ValueError("cognito_jwks_url must be HTTPS in production")
             if self.embedding_model_dir is None:
                 raise ValueError("production requires EMBEDDING_MODEL_DIR with the pinned model artifact")
         return self

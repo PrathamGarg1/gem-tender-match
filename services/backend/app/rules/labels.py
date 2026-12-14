@@ -8,6 +8,7 @@ relaxations stay partial.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -27,7 +28,8 @@ def _num(text: str) -> float | None:
     if not match:
         return None
     try:
-        return float(match.group(1).replace(",", ""))
+        value = float(match.group(1).replace(",", ""))
+        return value if math.isfinite(value) else None
     except ValueError:
         return None
 
@@ -85,7 +87,7 @@ def parse_lakh(text: str) -> tuple[Normalized, str | None]:
         value *= 100
     elif "lakh" not in t and "lac" not in t and value >= 100_000:
         value /= 100_000
-    return _int_or_float(round(value, 2)), "lakh"
+    return (_int_or_float(round(value, 2)) if math.isfinite(value) else None), "lakh"
 
 
 def parse_relaxation(text: str) -> tuple[Normalized, str | None]:
@@ -122,6 +124,7 @@ def _p(text: str) -> re.Pattern[str]:
 
 _EMD_SECTION = _p(r"\bEMD\s+Detail\b")
 _EPBG_SECTION = _p(r"\bePBG\s+Detail\b")
+_SECTION_START = _p(r"\b(?:EMD|ePBG|Bid)\s+Details?\b")
 _REQUIRED = _p(r"(?:^|/|\s)Required\b(?!\s+from)")
 _NOT_AND_TURNOVER = r"(?!\s*and\s+Turnover)"
 
@@ -198,8 +201,20 @@ RULES: list[Rule] = [
         parse_text,
         multiline=True,
     ),
-    Rule("bid_end", "Bid end date/time", _p(r"\bBid\s+End\s+Date\s*/\s*Time\b"), parse_text),
-    Rule("bid_opening", "Bid opening date/time", _p(r"\bBid\s+Opening\s+Date\s*/\s*Time\b"), parse_text),
+    # On two-column PDFs the date can sit beside "Bid Opening", with the
+    # remainder of the label on the next line. Only accept that form before a date.
+    Rule(
+        "bid_end",
+        "Bid end date/time",
+        _p(r"\bBid\s+End\s+(?:Date\s*/\s*Time\b|(?=\d{1,2}[-/]\d{1,2}[-/]\d{4}))"),
+        parse_text,
+    ),
+    Rule(
+        "bid_opening",
+        "Bid opening date/time",
+        _p(r"\bBid\s+Opening\s+(?:Date\s*/\s*Time\b|(?=\d{1,2}[-/]\d{1,2}[-/]\d{4}))"),
+        parse_text,
+    ),
     Rule("bid_validity_days", "Bid offer validity", _p(r"\bBid\s+Offer\s+Validity\b"), parse_days),
     Rule(
         "delivery_days",
@@ -242,9 +257,75 @@ class Match:
     evidence_ids: list[str]
 
 
+# In the two-column GeM form, the right-column answer can precede the
+# continuation of the left-column label in native PDF reading order.
+_RELAXATION_ROW = _p(
+    r"\b((?:MSE|Startup)(?:\s+Relaxation\s+for\s+Years\s+of(?:\s+Experience)?)?)"
+    r"\s+(Yes\b.*|No\b.*|हाँ.*|नहीं.*)$"
+)
+_RELAXATION_CONTINUATION = _p(
+    r"^(?:Relaxation\s+for\s+(?:Turnover|Years\s+Of\s+Experience(?:\s+and\s+Turnover)?)"
+    r"|Experience(?:\s+and\s+Turnover)?|and\s+Turnover)$"
+)
+_TURNOVER_CELL = r"(?:₹\s*)?\d[\d,]*(?:\.\d+)?\s*(?:lakhs?|lacs?|crores?|cr\.?)(?:\s*\(s\))?"
+_BIDDER_ROW = _p(r"\bMinimum\s+Average\s+Annual\s+(" + _TURNOVER_CELL + r")\s*$")
+_BIDDER_CONTINUATION = _p(r"^Turnover\s+of\s+the\s+bidder\b")
+_TURNOVER_VALUE = _p(_TURNOVER_CELL)
+_EPBG_DURATION = _p(r"\bDuration\s+of\s+ePBG\s+(\d{1,4})\s*$")
+_EPBG_MONTHS = _p(r"required\s*\(\s*months?\s*\)\.?")
+
+
+def _turnover_row(rule: Rule, first: EvidenceLine, second: EvidenceLine) -> Match | None:
+    """A GeM turnover amount may precede the end of the left-hand label."""
+    if first.page != second.page:
+        return None
+    if rule.key == "min_turnover_lakh":
+        row = _BIDDER_ROW.search(first.text)
+        if not row or not _BIDDER_CONTINUATION.match(second.text.strip()):
+            return None
+        value = row[1]
+    else:
+        # Only associate an isolated amount with an otherwise empty OEM row.
+        label = rule.pattern.search(second.text)
+        if not label or _remainder(second.text, label.end()):
+            return None
+        value = first.text.strip()
+        if not _TURNOVER_VALUE.fullmatch(value):
+            return None
+    normalized, unit = parse_lakh(value)
+    if normalized is None:
+        return None
+    return Match(value, normalized, unit, [first.evidence_id, second.evidence_id])
+
+
 def _match_at(rule: Rule, lines: list[EvidenceLine], i: int) -> Match | None:
     """Try the label at line i, also allowing it to wrap onto line i+1."""
     text = lines[i].text
+    if rule.key == "epbg_duration_months" and i + 1 < len(lines):
+        duration = _EPBG_DURATION.search(text)
+        if (
+            duration
+            and lines[i].page == lines[i + 1].page
+            and _EPBG_MONTHS.fullmatch(lines[i + 1].text.strip())
+        ):
+            return Match(
+                duration[1], int(duration[1]), "months", [lines[i].evidence_id, lines[i + 1].evidence_id]
+            )
+    if rule.parser is parse_lakh and i + 1 < len(lines):
+        match = _turnover_row(rule, lines[i], lines[i + 1])
+        if match:
+            return match
+    if rule.parser is parse_relaxation and i + 1 < len(lines):
+        row = _RELAXATION_ROW.search(text)
+        continuation = lines[i + 1].text.strip()
+        if row and _RELAXATION_CONTINUATION.fullmatch(continuation) and lines[i].page == lines[i + 1].page:
+            label = f"{row[1]} {continuation}"
+            if not rule.pattern.fullmatch(label):
+                return None
+            normalized, unit = parse_relaxation(row[2])
+            if normalized is None:
+                return None
+            return Match(row[2][:500], normalized, unit, [lines[i].evidence_id, lines[i + 1].evidence_id])
     m = rule.pattern.search(text)
     consumed = i
     searched = text
@@ -264,6 +345,12 @@ def _match_at(rule: Rule, lines: list[EvidenceLine], i: int) -> Match | None:
         rest = _remainder(text, m.end())
     if found is None:
         return None
+    # Narrative paragraphs can mention an evaluation method, amount or
+    # turnover and then a numbered clause. They are not table fields.
+    if rule.key in ("evaluation_method", "emd_amount", "oem_turnover_lakh", "experience_years"):
+        prefix = searched[: found.start()].rstrip()
+        if prefix and not prefix.endswith("/"):
+            return None
     if rule.key == "total_quantity" and _OF_TOTAL.search(searched[: found.start()]):
         return None
 
@@ -301,6 +388,8 @@ def _matches(rule: Rule, lines: list[EvidenceLine]) -> list[Match]:
             if not rule.section.search(line.text):
                 continue
             for i in range(s + 1, min(s + 1 + SECTION_WINDOW, len(lines))):
+                if _SECTION_START.search(lines[i].text):
+                    break
                 match = _match_at(rule, lines, i)
                 if match is not None:
                     match.evidence_ids.insert(0, line.evidence_id)

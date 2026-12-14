@@ -3,7 +3,7 @@ name: ci
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, codex/release-qa]
 
 permissions:
   contents: read
@@ -43,7 +43,9 @@ jobs:
       - name: Tests
         run: uv --directory services/backend run pytest -q --cov=app --cov-report=term
       - name: Dependency audit
-        run: uv --directory services/backend run pip-audit --strict --progress-spinner off
+        run: |
+          uv pip freeze --python services/backend/.venv/bin/python --exclude-editable > "$RUNNER_TEMP/backend-pins.txt"
+          uv --directory services/backend run pip-audit -r "$RUNNER_TEMP/backend-pins.txt" --no-deps --disable-pip --strict --progress-spinner off
 
   typescript:
     runs-on: ubuntu-24.04
@@ -72,7 +74,11 @@ jobs:
       - run: pnpm -r run typecheck
       - run: pnpm -r run test
       - name: Local end-to-end with the generated TypeScript client
-        run: uv --directory services/backend run pytest -q ../../tests/e2e
+        run: make e2e
+      - name: Seller and admin browser journeys with local fixtures
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          pnpm test:browser
       - name: Dependency audit
         run: pnpm audit --prod --audit-level high
 
@@ -99,12 +105,16 @@ jobs:
       - name: Type check and tests
         working-directory: apps/mobile
         run: pnpm run typecheck && pnpm run test
-      - name: Android and iOS JavaScript bundles
+      - name: Production bundles and native projects
         working-directory: apps/mobile
-        run: pnpm run export:check
-      - name: Native project generation
-        working-directory: apps/mobile
-        run: npx expo prebuild --platform all --no-install --clean
+        env:
+          APP_ENV: production
+          API_PUBLIC_URL: https://api.mobile.onbusiness.in
+          API_DOMAIN_NAME: api.mobile.onbusiness.in
+        run: |
+          pnpm run export:check
+          pnpm exec expo prebuild --platform all --no-install --clean
+          python3 ../../scripts/local/check_native.py
 
   cdk:
     runs-on: ubuntu-24.04

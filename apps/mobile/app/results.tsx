@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { FlatList, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { RefreshControl, FlatList, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ApiClientError, type SearchResponse } from '@onbusiness/api-client';
@@ -10,6 +10,7 @@ import { TenderRow } from '../src/components/TenderRow';
 import { AppButton, AppText, Banner, Skeleton } from '../src/components/ui';
 import { tenderHref } from '../src/format';
 import { addRecentSearch } from '../src/storage';
+import { prepareShortlist } from '../src/shortlist';
 import { useTheme } from '../src/theme';
 
 export default function Results() {
@@ -17,31 +18,49 @@ export default function Results() {
   const router = useRouter();
   const { colors, spacing } = useTheme();
   const params = useLocalSearchParams<{ q?: string }>();
-  const query = (params.q ?? '').trim();
+  const query = typeof params.q === 'string' ? params.q.trim() : '';
+  const valid = query.length >= 2 && query.length <= 200;
   const [result, setResult] = useState<SearchResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-
+  const generation = useRef(0);
   const run = useCallback(async () => {
-    if (query.length < 2) return;
+    if (!valid) {
+      setLoading(false);
+      return;
+    }
+    const id = ++generation.current;
     setLoading(true);
     setError(null);
     try {
-      setResult(await api.search({ query, limit: 50, start_analysis: false }));
-      await addRecentSearch(query);
+      const response = await api.search({ query, limit: 50, start_analysis: false });
+      if (id !== generation.current) return;
+      setResult(response);
+      // Storage problems must not hide successful results.
+      if (response.candidates.length) void addRecentSearch(query).catch(() => undefined);
     } catch (e) {
-      setError(friendlyError(e instanceof ApiClientError ? e.code : undefined));
+      if (id === generation.current)
+        setError(friendlyError(e instanceof ApiClientError ? e.code : undefined));
     } finally {
-      setLoading(false);
+      if (id === generation.current) setLoading(false);
     }
-  }, [api, query]);
+  }, [api, query, valid]);
 
   useEffect(() => {
+    setResult(null);
+    setError(null);
     void run();
+    return () => {
+      generation.current++;
+    };
   }, [run]);
 
   const openTender = useCallback((bid: string) => router.push(tenderHref(bid)), [router]);
   const candidates = result?.candidates ?? [];
+  const personalize = () => {
+    void prepareShortlist(api, query).catch(() => undefined);
+    router.push({ pathname: '/preferences', params: { q: query } });
+  };
 
   return (
     <SafeAreaView
@@ -52,17 +71,25 @@ export default function Results() {
         testID="results-list"
         data={candidates}
         keyExtractor={(c) => c.bid_number}
-        renderItem={({ item }) => <TenderRow tender={item} onPress={openTender} showStatus />}
-        initialNumToRender={12}
+        renderItem={({ item, index }) => (
+          <TenderRow tender={item} position={index + 1} onPress={openTender} showStatus />
+        )}
+        initialNumToRender={8}
         windowSize={7}
+        refreshControl={
+          <RefreshControl refreshing={loading && !!result} onRefresh={() => void run()} />
+        }
         ListHeaderComponent={
           <View style={{ padding: spacing.md, gap: spacing.sm }}>
-            <AppText variant="title" accessibilityRole="header">
-              {`Results for "${query}"`}
+            <AppText variant="display" accessibilityRole="header">
+              {valid ? query : 'Search tenders'}
             </AppText>
-            {result ? (
-              <AppText variant="caption" tone="secondary" testID="results-count">
-                {`Top ${candidates.length} title and category matches. Documents have not been read yet.`}
+            {result && candidates.length ? (
+              <AppText variant="callout" tone="secondary" testID="results-count">
+                {'Top ' +
+                  candidates.length +
+                  (candidates.length === 1 ? ' match' : ' matches') +
+                  ' by title and category'}
               </AppText>
             ) : null}
             <OfflineBanner />
@@ -79,33 +106,55 @@ export default function Results() {
           loading ? (
             <Skeleton lines={8} testID="results-skeleton" />
           ) : error ? undefined : (
-            <View style={{ padding: spacing.md, gap: spacing.sm }}>
-              <AppText>No open tenders matched.</AppText>
-              <AppText tone="secondary" variant="callout">
-                Try a shorter product name or a common abbreviation such as RO, AC or UPS.
+            <View style={{ padding: spacing.md, gap: spacing.md }}>
+              <AppText variant="headline">
+                {valid
+                  ? 'No open tenders matched.'
+                  : 'Enter a search between 2 and 200 characters.'}
               </AppText>
+              <AppText tone="secondary">
+                Try a product name or a common abbreviation such as RO, AC or UPS.
+              </AppText>
+              <AppButton label="Back to search" onPress={() => router.replace('/')} />
             </View>
           )
         }
-        contentContainerStyle={{ paddingBottom: spacing.xxl * 2 }}
+        contentContainerStyle={{
+          paddingBottom: spacing.md,
+          width: '100%',
+          maxWidth: 840,
+          alignSelf: 'center',
+        }}
       />
-      {candidates.length > 0 ? (
+      {candidates.length > 0 && valid ? (
         <View
           style={{
-            padding: spacing.md,
             backgroundColor: colors.surface,
             borderTopColor: colors.border,
             borderTopWidth: 1,
           }}
         >
-          <AppButton
-            testID="find-best"
-            kind="positive"
-            icon="sparkles-outline"
-            label="Find my best 3 matches"
-            accessibilityHint="Opens your preferences, then reads the top tenders"
-            onPress={() => router.push({ pathname: '/preferences', params: { q: query } })}
-          />
+          <View
+            style={{
+              paddingHorizontal: spacing.md,
+              paddingVertical: 12,
+              width: '100%',
+              maxWidth: 840,
+              alignSelf: 'center',
+              gap: spacing.sm,
+            }}
+          >
+            <AppText variant="caption" tone="secondary" style={{ textAlign: 'center' }}>
+              Check bid documents against your business profile.
+            </AppText>
+            <AppButton
+              testID="find-best"
+              icon="sparkles-outline"
+              label="Find my best matches"
+              accessibilityHint="Starts reading documents and opens your preferences"
+              onPress={personalize}
+            />
+          </View>
         </View>
       ) : null}
     </SafeAreaView>

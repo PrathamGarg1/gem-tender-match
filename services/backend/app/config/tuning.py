@@ -35,6 +35,7 @@ TUNING_PARAMETERS = {
     "embedding_workers": "embedding-workers",
     "embedding_batch_size": "embedding-batch-size",
     "ocr_workers": "ocr-workers",
+    "max_candidates_per_job": "max-candidates-per-job",
 }
 ENV_PATHS = {"production": "prod", "development": "dev"}
 

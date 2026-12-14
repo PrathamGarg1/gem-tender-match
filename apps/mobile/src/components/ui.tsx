@@ -132,7 +132,14 @@ export function AppButton({
           importantForAccessibility="no"
         />
       ) : null}
-      <AppText variant="label" style={{ color: inactive ? colors.disabledText : palette.fg }}>
+      <AppText
+        variant="label"
+        style={{
+          flexShrink: 1,
+          textAlign: 'center',
+          color: inactive ? colors.disabledText : palette.fg,
+        }}
+      >
         {label}
       </AppText>
     </Pressable>

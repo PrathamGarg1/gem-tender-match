@@ -146,17 +146,18 @@ def test_resume_after_crash_mid_walk_skips_no_pages(
             time.sleep(0.01)
         # The process dies mid-walk: no status update, page 7 and maybe others still in flight.
         future.cancel()
-        crashed = catalog._load(run.run_id)
-        assert crashed["status"] == "running"
-    checkpoint = json.loads(crashed["checkpoint_json"])
-    assert checkpoint["watermark"] == 6
-    finished = set(range(1, 7)) | set(checkpoint["done"])
-    assert 7 not in finished
-
     gem_state.hold_list_pages = set()
     served_before = len(gem_state.list_arrivals)
     app2 = app_factory(settings=settings(tmp_path))
     with TestClient(app2) as client:
+        # Cancellation is asynchronous. Only inspect the committed checkpoint after
+        # the first app has fully stopped, before the second process resumes.
+        crashed = app2.state.container.catalog._load(run.run_id)
+        assert crashed["status"] == "interrupted"
+        checkpoint = json.loads(crashed["checkpoint_json"])
+        assert checkpoint["watermark"] == 6
+        finished = set(range(1, 7)) | set(checkpoint["done"])
+        assert 7 not in finished
         assert client.post(f"/v1/admin/catalog-runs/{run.run_id}/resume", headers=AUTH).status_code == 202
         final = wait(client, run.run_id)
     assert final["status"] == "succeeded"

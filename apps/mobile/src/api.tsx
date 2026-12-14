@@ -5,7 +5,7 @@ import { config } from './config';
 let defaultApi: Api | null = null;
 
 function getDefaultApi(): Api {
-  defaultApi ??= createApi({ baseUrl: config.apiUrl, timeoutMs: 15000 });
+  defaultApi ??= createApi({ baseUrl: config.apiUrl, timeoutMs: 15000, rankTimeoutMs: 135000 });
   return defaultApi;
 }
 

@@ -1,4 +1,6 @@
-# Validation report
+# Validation report — historical record
+
+> This record predates the current release candidate. Use [release readiness](release-readiness.md) for the latest checks and [architecture](architecture.md) for current defaults.
 
 This report separates results observed against live services from results produced with local fakes. Nothing here is marked as passing live unless it was actually run against the live service, and each live entry says who ran it.
 

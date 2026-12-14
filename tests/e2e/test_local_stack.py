@@ -86,7 +86,7 @@ class Stack:
 def stack(tmp_path: Path) -> Iterator[Stack]:
     gem_port, api_port = free_port(), free_port()
     gem = FakeGemState()
-    seed_demo_catalog(gem, f"http://127.0.0.1:{gem_port}")
+    seed_demo_catalog(gem, f"http://127.0.0.1:{gem_port}", per_family=9)
     sns = FakeSns()
     model = ScriptedModel(routing_model_reply(ranking_reply(strong=2)))
     settings = admin_settings(
@@ -170,7 +170,7 @@ def test_seller_journey_over_http(stack: Stack, caplog: pytest.LogCaptureFixture
     assert s.http.get("/v1/admin/me").json()["groups"] == ["admins"]
     run = refresh_catalog(s)
     assert run["status"] == "succeeded", run
-    assert run["num_found"] == 36
+    assert run["num_found"] == 54
     assert s.http.get("/v1/health/ready").status_code == 200
     feed = s.http.get("/v1/tenders", params={"limit": 5}).json()
     assert len(feed["items"]) == 5
@@ -186,7 +186,15 @@ def test_seller_journey_over_http(stack: Stack, caplog: pytest.LogCaptureFixture
     )
     assert started.status_code == 200, started.text
     job = started.json()["analysis_job"]
-    assert (job["batch_start"], job["batch_end"]) == (1, 10)
+    assert (job["batch_start"], job["batch_end"]) == (1, 50)
+    # One active analysis per client: a second start from the same device is refused.
+    second = s.http.post(
+        "/v1/search",
+        json={"query": "office chair", "limit": 10, "start_analysis": True},
+        headers={"Idempotency-Key": str(uuid.uuid4())},
+    )
+    assert second.status_code == 429 and second.json()["error"]["code"] == "active_job_exists"
+
     token = {"X-Job-Token": job["job_token"]}
     registered = s.http.put(
         f"/v1/analysis-jobs/{job['job_id']}/notification",
@@ -200,8 +208,8 @@ def test_seller_journey_over_http(stack: Stack, caplog: pytest.LogCaptureFixture
         lambda j: j["status"] != "processing",
     )
     assert state["status"] == "batch_ready"
-    assert state["processed_count"] == 10
-    assert sum(c["in_current_batch"] for c in state["candidates"]) == 10
+    assert state["processed_count"] == 50
+    assert sum(c["in_current_batch"] for c in state["candidates"]) == 50
 
     # The push says only "ready" and carries the job ID; nothing about the search.
     poll(lambda: len(s.sns.published), lambda n: n >= 1, timeout=10)
@@ -218,16 +226,17 @@ def test_seller_journey_over_http(stack: Stack, caplog: pytest.LogCaptureFixture
     best = s.http.post(f"/v1/analysis-jobs/{job['job_id']}/rank", json=preferences, headers=token)
     assert best.status_code == 200, best.text
     body = best.json()
-    assert body["status"] in ("complete", "expanding")
-    assert 1 <= len(body["best_three"]) <= 3
+    assert body["status"] == "complete" and body["ranking_method"] == "ai"
+    assert len(body["recommendations"]) == 5
+    assert body["best_three"] == body["recommendations"][:3]
     batch_bids = {c["bid_number"] for c in state["candidates"] if c["in_current_batch"]}
-    for rec in body["best_three"]:
+    for rec in body["recommendations"]:
         assert rec["bid_number"] in batch_bids
         assert rec["evidence_ids"]
         assert rec["emd"] is not None and rec["emd"]["status"] == "found" and rec["emd"]["evidence_ids"]
 
     # Detail with evidence, labelled rules and a BoQ attachment where the tender has one.
-    top = body["best_three"][0]["bid_number"]
+    top = body["recommendations"][0]["bid_number"]
     detail = s.http.get(f"/v1/tenders/{top}").json()
     assert detail["read_status"] == "ready"
     assert detail["evidence"] and detail["requirements"]
@@ -249,22 +258,14 @@ def test_seller_journey_over_http(stack: Stack, caplog: pytest.LogCaptureFixture
         check=True,
     )
     report = json.loads(report_run.stdout)
-    assert report["tenders_requested"] == 11 and report["tenders_read"] == 10
+    assert report["tenders_requested"] == 51 and report["tenders_read"] == 50
     assert report["tenders_not_read"] == ["GEM/2099/B/0"]
-    assert report["read_states"] == {"READY": 10}
-    assert report["file_types"]["pdf"] >= 10 and report["file_types"].get("xlsx", 0) >= 1
+    assert report["read_states"] == {"READY": 50}
+    assert report["file_types"]["pdf"] >= 50 and report["file_types"].get("xlsx", 0) >= 1
     assert report["attachments"]["read"] == report["attachments"]["expected"] >= 1
     assert report["pages"]["native_text"] > 0 and report["pages"]["ocr_failed"] == 0
     assert report["duration_ms"]["median"] is not None and report["retries"]["failed"] == 0
     assert all(t["unsupported_claims_dropped"] == 0 for t in report["tenders"])
-
-    # One active analysis per client: a second start from the same device is refused.
-    second = s.http.post(
-        "/v1/search",
-        json={"query": "office chair", "limit": 10, "start_analysis": True},
-        headers={"Idempotency-Key": str(uuid.uuid4())},
-    )
-    assert second.status_code == 429 and second.json()["error"]["code"] == "active_job_exists"
 
     # Universal-link fallback page and notification removal.
     page = s.http.get(f"/analysis/{job['job_id']}")
@@ -299,4 +300,4 @@ def test_generated_typescript_client_journey(stack: Stack) -> None:
     assert result.returncode == 0, result.stderr
     summary = json.loads(result.stdout.strip().splitlines()[-1])
     assert summary["live"] == "ok" and summary["adminGroups"] == ["admins"]
-    assert summary["processed"] == 10 and summary["bestThree"] >= 1 and summary["wrongToken"] == 404
+    assert summary["processed"] == 10 and summary["recommendations"] == 5 and summary["wrongToken"] == 404

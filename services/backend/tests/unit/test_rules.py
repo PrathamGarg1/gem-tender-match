@@ -198,3 +198,102 @@ def test_conflicting_labelled_values() -> None:
             "evidence_ids": rules["total_quantity"]["evidence_ids"],
         }
     ]
+
+
+def test_table_date_in_right_column_before_wrapped_opening_label() -> None:
+    rules, _ = rules_for(
+        [
+            "बिड बंद होने की तारीख/समय /Bid End Date/Time 14-12-2026 20:00:00",
+            "बिड खुलने की तारीख/समय /Bid Opening 15-12-2026 20:00:00",
+            "Date/Time",
+            "Bid Opening will follow the procurement rules.",
+        ]
+    )
+    assert rules["bid_end"]["value"] == "14-12-2026 20:00:00"
+    assert rules["bid_opening"]["value"] == "15-12-2026 20:00:00"
+    assert rules["bid_opening"]["evidence_ids"] == ["E2"]
+
+
+@pytest.mark.parametrize(
+    ("value", "normalized"), [("No", "none"), ("Yes | Complete", "complete"), ("Yes | Partial", "partial")]
+)
+def test_wrapped_relaxation_keeps_right_cell_and_both_source_lines(value: str, normalized: str) -> None:
+    fields, conflicts = rules_for(
+        [
+            f"छूट /MSE Relaxation for Years of {value}",
+            "Experience and Turnover",
+            f"Startup Relaxation for Years Of Experience {value}",
+            "and Turnover",
+            "Document required from seller",
+        ]
+    )
+    assert not conflicts
+    assert fields["mse_relaxation"]["normalized"] == normalized
+    assert fields["mse_relaxation"]["evidence_ids"] == ["E1", "E2"]
+    assert fields["startup_relaxation"]["normalized"] == normalized
+    assert fields["startup_relaxation"]["evidence_ids"] == ["E3", "E4"]
+    assert fields["startup_relaxation_experience"]["status"] == "absent"
+
+
+def test_emd_amount_cannot_borrow_no_from_epbg_section() -> None:
+    rules, conflicts = rules_for(
+        [
+            "ईएमडी /EMD Detail",
+            "Advisory Bank ICICI",
+            "राशि /EMD Amount 12522",
+            "ePBG Detail",
+            "आवश्यकता/Required No",
+            "Estimated Bid Value indicated above is for guidance on EMD amount and",
+            "2. Other terms",
+        ]
+    )
+    assert not conflicts
+    assert rules["emd_required"]["status"] == "absent"
+    assert rules["emd_amount"]["normalized"] == 12522
+    assert rules["epbg_required"]["normalized"] is False
+
+
+def test_numeric_cells_between_lines_of_a_bilingual_label() -> None:
+    rules, conflicts = rules_for(
+        [
+            "टनओवर/Minimum Average Annual 6.49 Lakh (s)",
+            "Turnover of the bidder (For the last 3",
+            "Financial Years)",
+            "52 Lakh (s)",
+            "का)/OEM Average Turnover (Last 3 Years)",
+            "उत्पाद 78 अपेक्षित",
+            "ईपीबीजी /Duration of ePBG 18",
+            "required (Months).",
+        ]
+    )
+    assert not conflicts
+    assert rules["min_turnover_lakh"]["normalized"] == 6.49
+    assert rules["min_turnover_lakh"]["evidence_ids"] == ["E1", "E2"]
+    assert rules["oem_turnover_lakh"]["normalized"] == 52
+    assert rules["oem_turnover_lakh"]["evidence_ids"] == ["E4", "E5"]
+    assert rules["epbg_duration_months"]["normalized"] == 18
+    assert rules["epbg_duration_months"]["evidence_ids"] == ["E7", "E8"]
+
+
+def test_scoped_relaxation_and_narrative_reference() -> None:
+    rules, conflicts = rules_for(
+        [
+            "छूट / MSE Yes | Complete",
+            "Relaxation for Years Of Experience",
+            "छूट / Startup Yes | Partial",
+            "Relaxation for Turnover",
+            "पद्धति/Evaluation Method Total value wise evaluation",
+            "For a different class, the bid evaluation method of either Total Value-wise or Item-",
+            "wise may be used.",
+        ]
+    )
+    assert not conflicts
+    assert rules["mse_relaxation_experience"]["normalized"] == "complete"
+    assert rules["startup_relaxation_turnover"]["normalized"] == "partial"
+    assert rules["mse_relaxation"]["status"] == rules["startup_relaxation"]["status"] == "absent"
+    assert rules["evaluation_method"]["value"] == "Total value wise evaluation"
+
+
+def test_overflowing_number_cell_does_not_crash_reader() -> None:
+    rules, _ = rules_for(["EMD Amount " + "9" * 400])
+    assert rules["emd_amount"]["status"] == "absent"

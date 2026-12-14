@@ -15,8 +15,8 @@ from collections.abc import Awaitable, Callable
 from datetime import timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
-from app.ai.bedrock import ModelError
-from app.ai.boq import parse_boq
+from app.ai.bedrock import ModelClient, ModelError, ModelResponse
+from app.ai.boq import parse_boq, quantity_conflict
 from app.ai.evidence import budget_evidence, build_evidence
 from app.ai.extraction import SYSTEM_PROMPT, EvidenceValidator, ModelRun, run_extraction, user_prompt
 from app.db.database import iso, parse_iso, utcnow
@@ -39,33 +39,64 @@ def usage_day() -> str:
     return utcnow().astimezone(IST).date().isoformat()
 
 
+class MeteredModel:
+    """Account for each response, including a failed first attempt before JSON repair.
+
+    All model invocations share the application's single worker event loop. Reserve
+    headroom before awaiting the SDK, so simultaneous reads cannot each spend the
+    same remaining allowance. Only aggregate provider token counts go to SQLite.
+    """
+
+    def __init__(self, owner: TenderReadService, model: ModelClient) -> None:
+        self.owner = owner
+        self.model = model
+        self.model_id = model.model_id
+
+    async def converse(self, system: str, user: str, *, max_tokens: int) -> ModelResponse:
+        # UTF-8 bytes plus space for the chat template are a conservative estimate.
+        reserved = len(system.encode()) + len(user.encode()) + 512
+        if self.owner.budget_exhausted(reserved, max_tokens):
+            raise ModelError("ai_daily_budget_exhausted", retryable=False)
+        self.owner.reserved_input += reserved
+        self.owner.reserved_output += max_tokens
+        try:
+            response = await self.model.converse(system, user, max_tokens=max_tokens)
+            self.owner.record_usage(response)
+            return response
+        finally:
+            self.owner.reserved_input -= reserved
+            self.owner.reserved_output -= max_tokens
+
+
 class TenderReadService:
     def __init__(self, container: Container, on_state: StateCallback | None = None) -> None:
         self.c = container
         self.on_state = on_state
+        self.reserved_input = 0
+        self.reserved_output = 0
 
     # Budget -------------------------------------------------------------------
 
-    def budget_exhausted(self) -> bool:
+    def budget_exhausted(self, requested_input: int = 1, requested_output: int = 1) -> bool:
         s = self.c.settings
         with self.c.db.read() as conn:
             row = conn.execute(
                 "SELECT input_tokens, output_tokens FROM ai_usage_daily WHERE day = ?", (usage_day(),)
             ).fetchone()
-        if row is None:
-            return False
         return bool(
-            row["input_tokens"] >= s.bedrock_daily_input_token_limit
-            or row["output_tokens"] >= s.bedrock_daily_output_token_limit
+            (row["input_tokens"] if row else 0) + self.reserved_input + requested_input
+            > s.bedrock_daily_input_token_limit
+            or (row["output_tokens"] if row else 0) + self.reserved_output + requested_output
+            > s.bedrock_daily_output_token_limit
         )
 
-    def record_usage(self, run: ModelRun) -> None:
+    def record_usage(self, response: ModelResponse) -> None:
         with self.c.db.write() as conn:
             conn.execute(
                 "INSERT INTO ai_usage_daily (day, input_tokens, output_tokens, calls) VALUES (?, ?, ?, ?) "
                 "ON CONFLICT(day) DO UPDATE SET input_tokens = input_tokens + excluded.input_tokens, "
                 "output_tokens = output_tokens + excluded.output_tokens, calls = calls + excluded.calls",
-                (usage_day(), run.input_tokens, run.output_tokens, len(run.responses)),
+                (usage_day(), response.input_tokens, response.output_tokens, 1),
             )
 
     # State --------------------------------------------------------------------
@@ -142,11 +173,14 @@ class TenderReadService:
         """Run one read. Raises ReadError(retryable=True) for the job layer to retry."""
         with self.c.db.read() as conn:
             tender = conn.execute(
-                "SELECT bid_number, b_id, parent_b_id, title, listing_revision FROM tenders WHERE bid_number = ?",
+                "SELECT bid_number, b_id, parent_b_id, title, listing_revision, is_open, end_at "
+                "FROM tenders WHERE bid_number = ?",
                 (bid_number,),
             ).fetchone()
         if tender is None:
             raise ReadError("tender_not_found", retryable=False)
+        if not tender["is_open"] or (tender["end_at"] and parse_iso(tender["end_at"]) <= utcnow()):
+            raise ReadError("tender_closed", retryable=False)
         if not force and self.is_fresh(bid_number):
             with self.c.db.read() as conn:
                 state = conn.execute(
@@ -174,6 +208,9 @@ class TenderReadService:
         await stage(ReadState.PARSE_LABELLED_RULES)
         requirements, conflicts = extract_rules(evidence.for_source(0))
         boq_rows, boq_truncated = parse_boq(evidence)
+        discrepancy = quantity_conflict(evidence, boq_rows, requirements, boq_truncated)
+        if discrepancy is not None:
+            conflicts.append(discrepancy)
 
         model_input = budget_evidence(evidence)
         prompt = user_prompt(bid_number, tender["title"], model_input)
@@ -191,7 +228,30 @@ class TenderReadService:
         model_id: str | None = None
         raw: dict[str, Any] | None = None
 
-        if pending is not None and pending.get("input_hash") == input_hash:
+        # Freshness governs GeM downloads, not AI billing. After revalidation
+        # reuse only a successfully validated summary of this exact model input.
+        # Rebuild the rules, BoQ and source coordinates even on a cache hit.
+        previous: dict[str, Any] = {}
+        if not force and not pending:
+            with self.c.db.read() as conn:
+                row = conn.execute(
+                    "SELECT previous_result_json FROM tender_reads WHERE bid_number = ?", (bid_number,)
+                ).fetchone()
+                if row and row["previous_result_json"]:
+                    previous = json.loads(row["previous_result_json"])
+        meta_before = previous.get("meta", {})
+        reuse = bool(
+            previous.get("state") in (ReadState.READY, ReadState.OCR_INCOMPLETE)
+            and previous.get("ai")
+            and meta_before.get("model_input_sha256") == input_hash
+            and meta_before.get("model_id")
+            and (self.c.model is None or meta_before["model_id"] == self.c.model.model_id)
+        )
+
+        if reuse:
+            ai = previous["ai"]
+            model_id = meta_before["model_id"]
+        elif pending is not None and pending.get("input_hash") == input_hash:
             raw = pending.get("raw")
             model_error = pending.get("error_code")
             model_id = pending.get("model_id")
@@ -202,24 +262,38 @@ class TenderReadService:
             model_error = "ai_daily_budget_exhausted"
         else:
             await stage(ReadState.MODEL_READ)
+            # Attachments can take minutes. An extension or a closure may have
+            # been published since we collected the original document set.
+            with self.c.db.read() as conn:
+                current = conn.execute(
+                    "SELECT listing_revision FROM tenders WHERE bid_number = ? AND is_open = 1 "
+                    "AND (end_at IS NULL OR end_at > ?)",
+                    (bid_number, iso(utcnow())),
+                ).fetchone()
+            if current is None or current["listing_revision"] != revision:
+                code = "tender_closed" if current is None else "listing_changed"
+                await self.fail(bid_number, code)
+                raise ReadError(code, retryable=False)
             try:
                 run = await run_extraction(
-                    self.c.model, SYSTEM_PROMPT, prompt, self.c.settings.bedrock_extraction_max_tokens
+                    MeteredModel(self, self.c.model),
+                    SYSTEM_PROMPT,
+                    prompt,
+                    self.c.settings.bedrock_extraction_max_tokens,
                 )
             except ModelError as exc:
                 if exc.retryable:
                     raise ReadError(f"model_{exc.code}", retryable=True) from exc
                 log.warning("model call rejected", extra={"error_code": exc.code})
-                model_error = f"model_{exc.code}"
+                model_error = exc.code if exc.code == "ai_daily_budget_exhausted" else f"model_{exc.code}"
             else:
-                self.record_usage(run)
                 raw, model_error = run.raw, run.error_code
                 tokens = (run.input_tokens, run.output_tokens)
                 model_id = self.c.model.model_id
                 self._save_pending(bid_number, revision, input_hash, run, model_id)
 
         await stage(ReadState.VALIDATE_EVIDENCE)
-        dropped = 0
+        dropped = int(meta_before.get("unsupported_claims_dropped", 0)) if reuse else 0
         if raw is not None:
             validated = EvidenceValidator(evidence, model_input.supplied_ids).validate(raw)
             ai = validated.as_json()
@@ -255,6 +329,8 @@ class TenderReadService:
         for row in boq_rows:
             cited.update(row["evidence_ids"])
         meta = {
+            "model_input_sha256": input_hash,
+            "model_id": model_id,
             "warnings": warnings,
             "conflicts": conflicts,
             "source_incomplete": bundle.source_incomplete,

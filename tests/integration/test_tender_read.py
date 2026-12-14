@@ -122,6 +122,39 @@ async def make(tmp_path: Path, gem_state: FakeGemState) -> AsyncIterator[Any]:
         c.db.close()
 
 
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        ("is_open=0", "tender_closed"),
+        ("end_at='2020-01-01T00:00:00Z'", "tender_closed"),
+        ("listing_revision='rev2'", "listing_changed"),
+    ],
+)
+async def test_stale_inputs_are_rechecked_before_paying_for_extraction(
+    make: Any, gem_state: FakeGemState, change: str, error: str
+) -> None:
+    model = ScriptedModel(good_reply)
+    c = make(model)
+    insert_tender(c)
+    publish_documents(gem_state)
+
+    async def update_listing(bid: str, state: ReadState) -> None:
+        if state == ReadState.MODEL_READ:
+            with c.db.write() as conn:
+                conn.execute(f"UPDATE tenders SET {change} WHERE bid_number=?", (bid,))
+
+    c.reads.on_state = update_listing
+    with pytest.raises(ReadError, match=error):
+        await c.reads.read(BID)
+    assert not model.calls
+    with c.db.read() as conn:
+        assert conn.execute("SELECT error_code FROM tender_reads").fetchone()[0] == error
+    if error == "tender_closed":
+        with pytest.raises(ReadError, match="tender_closed"):
+            await c.reads.read(BID)
+        assert not model.calls
+
+
 async def test_full_read_ready_with_rules_boq_model_and_evidence(make: Any, gem_state: FakeGemState) -> None:
     model = ScriptedModel(good_reply)
     c = make(model)
@@ -297,3 +330,89 @@ async def test_daily_budget_blocks_model_call(make: Any, gem_state: FakeGemState
     assert c.reads.budget_exhausted()
     assert await c.reads.read(BID) == ReadState.MODEL_INCOMPLETE
     assert model.calls == []
+
+
+async def test_unchanged_documents_reuse_ai_beyond_freshness_window(
+    make: Any, gem_state: FakeGemState
+) -> None:
+    model = ScriptedModel(good_reply, good_reply)
+    c = make(model)
+    insert_tender(c)
+    publish_documents(gem_state)
+    assert await c.reads.read(BID) == ReadState.READY
+    original = load_detail(c, BID)
+    assert original.special and original.places
+    requests = len(gem_state.request_log)
+
+    def expire() -> None:
+        with c.db.write() as conn:
+            conn.execute("UPDATE tender_reads SET checked_at = '2020-01-01T00:00:00Z'")
+            conn.execute("UPDATE tender_files SET checked_at = '2020-01-01T00:00:00Z'")
+
+    expire()
+    c.reads.mark_queued(BID, "rev1")
+    assert await c.reads.read(BID) == ReadState.READY
+    assert len(gem_state.request_log) > requests
+    assert len(model.calls) == 1
+    refreshed = load_detail(c, BID)
+    assert refreshed.special == original.special and refreshed.places == original.places
+    assert refreshed.evidence == original.evidence
+    with c.db.read() as conn:
+        assert conn.execute("SELECT calls FROM ai_usage_daily").fetchone()[0] == 1
+
+    expire()
+    gem_state.documents["/upload/boq.xlsx"] = FakeDocument(
+        build_xlsx({"BoQ": [["Item", "Quantity", "Unit"], ["New membrane", 19, "Nos"]]})
+    )
+    assert await c.reads.read(BID) == ReadState.READY
+    assert len(model.calls) == 2
+    assert load_detail(c, BID).boq_rows[0].name == "New membrane"
+
+
+async def test_does_not_exceed_the_daily_allowance_on_json_repair(make: Any, gem_state: FakeGemState) -> None:
+    model = ScriptedModel("malformed", good_reply)
+    c = make(model, bedrock_daily_output_token_limit=2048)
+    insert_tender(c)
+    publish_documents(gem_state)
+    assert await c.reads.read(BID) == ReadState.MODEL_INCOMPLETE
+    assert len(model.calls) == 1
+    assert c.reads.reserved_input == c.reads.reserved_output == 0
+    with c.db.read() as conn:
+        assert tuple(
+            conn.execute("SELECT calls,input_tokens,output_tokens FROM ai_usage_daily").fetchone()
+        ) == (1, 1000, 200)
+
+
+async def test_zero_model_limit_blocks_the_first_call(make: Any) -> None:
+    c = make(ScriptedModel(good_reply), bedrock_daily_input_token_limit=0)
+    assert c.reads.budget_exhausted()
+
+
+async def test_concurrent_reads_reserve_the_remaining_budget(make: Any) -> None:
+    import asyncio
+
+    from app.ai.bedrock import ModelError
+    from app.jobs.reads import MeteredModel
+
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    class GatedModel(ScriptedModel):
+        async def converse(self, system: str, user: str, *, max_tokens: int) -> Any:
+            entered.set()
+            await release.wait()
+            return await super().converse(system, user, max_tokens=max_tokens)
+
+    model = GatedModel("{}")
+    c = make(model, bedrock_daily_output_token_limit=2048)
+    metered = MeteredModel(c.reads, model)
+    pending = asyncio.create_task(metered.converse("system", "test", max_tokens=2048))
+    await asyncio.wait_for(entered.wait(), timeout=3)
+    try:
+        with pytest.raises(ModelError, match="ai_daily_budget_exhausted"):
+            await metered.converse("system", "second", max_tokens=2048)
+    finally:
+        release.set()
+        await pending
+    assert len(model.calls) == 1
+    assert c.reads.reserved_input == c.reads.reserved_output == 0

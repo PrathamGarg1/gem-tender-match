@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
+from zoneinfo import ZoneInfo
 
 from app.api.models import (
     ConflictWarning,
@@ -52,6 +55,41 @@ def read_result(read: sqlite3.Row) -> dict[str, Any]:
     return previous
 
 
+def with_listing_checks(result: dict[str, Any], end_at: str | None) -> dict[str, Any]:
+    """Compare dates at read time, including previously cached documents and extensions."""
+    if not end_at or not result:
+        return result
+    rule = next(
+        (r for r in result.get("rules", []) if r["key"] == "bid_end" and r["status"] == "found"), None
+    )
+    if not rule:
+        return result
+    raw = re.search(r"\b(\d{1,2}[-/]\d{1,2}[-/]\d{4})\s+(\d{1,2}:\d\d(?::\d\d)?)\b", str(rule["value"]))
+    if not raw:
+        return result
+    ist = ZoneInfo("Asia/Kolkata")
+    try:
+        clock = raw[2] if raw[2].count(":") == 2 else raw[2] + ":00"
+        printed = datetime.strptime(raw[1].replace("/", "-") + " " + clock, "%d-%m-%Y %H:%M:%S").replace(
+            tzinfo=ist
+        )
+        listed = parse_iso(end_at).astimezone(ist)
+    except ValueError:
+        return result
+    if printed == listed:
+        return result
+    meta = result.get("meta", {})
+    difference = {
+        "field": "Closing time",
+        "values": [
+            listed.strftime("%d %b %Y, %H:%M IST on GeM"),
+            printed.strftime("%d %b %Y, %H:%M IST in the PDF"),
+        ],
+        "evidence_ids": rule["evidence_ids"],
+    }
+    return {**result, "meta": {**meta, "conflicts": [*meta.get("conflicts", []), difference]}}
+
+
 def load_detail(container: Container, bid_number: str) -> TenderDetail | None:
     with container.db.read() as conn:
         tender = conn.execute("SELECT * FROM tenders WHERE bid_number = ?", (bid_number,)).fetchone()
@@ -70,7 +108,11 @@ def load_detail(container: Container, bid_number: str) -> TenderDetail | None:
             else []
         )
 
-    state = read["state"] if read is not None else None
+    state = (
+        read["state"] if read is not None and read["listing_revision"] == tender["listing_revision"] else None
+    )
+    if result.get("listing_revision") == tender["listing_revision"]:
+        result = with_listing_checks(result, tender["end_at"])
     meta: dict[str, Any] = result.get("meta", {})
     ai: dict[str, Any] = result.get("ai", {})
     stale = bool(result) and result.get("listing_revision") != tender["listing_revision"]
@@ -85,13 +127,16 @@ def load_detail(container: Container, bid_number: str) -> TenderDetail | None:
         and result
     ):
         stale = True
-    warnings = list(meta.get("warnings", []))
+    # Internal diagnostics and missing-file counts stay in the read record.
+    warnings: list[str] = []
     if stale:
-        warnings.append("This analysis is from an earlier version of the tender and is being refreshed.")
+        warnings.append(
+            "These results are from an earlier read. Check the current bid document before applying."
+        )
     checked_at = result.get("checked_at")
     return TenderDetail(
         summary=summary_from_row(tender, state),
-        main_pdf_url=meta.get("main_pdf_url")
+        main_pdf_url=(None if stale else meta.get("main_pdf_url"))
         or main_pdf_url(container.settings.gem_bidplus_base_url, tender["b_id"]),
         read_status=public_status(state),
         checked_at=parse_iso(checked_at) if checked_at else None,

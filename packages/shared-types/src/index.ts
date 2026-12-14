@@ -86,6 +86,7 @@ export const INDIAN_STATES_AND_UTS: readonly string[] = [
 /** Friendly messages for stable API error codes. Internal counts are never shown. */
 export const ERROR_MESSAGES: Record<string, string> = {
   rate_limited: 'You are going a little fast. Please try again in a moment.',
+  no_candidates: 'No matching tenders are still open. Please search again.',
   active_job_exists:
     'An analysis is already running from this network. Please wait for it to finish.',
   queue_full: 'Analysis is busy right now. Please try again in a few minutes.',
@@ -134,6 +135,23 @@ export function formatInr(rupees: number | null | undefined): string {
   return `₹${Math.round(rupees).toLocaleString('en-IN')}`;
 }
 
+/** Constrain external document navigation to official links and optional local fixtures. */
+export function isDocumentUrl(value: string, allowLocal = false): boolean {
+  try {
+    const url = new URL(value);
+    if (url.username || url.password) return false;
+    if (allowLocal && ['127.0.0.1', 'localhost'].includes(url.hostname))
+      return url.protocol === 'http:' || url.protocol === 'https:';
+    return (
+      url.protocol === 'https:' &&
+      !url.port &&
+      (url.hostname === 'gem.gov.in' || url.hostname.endsWith('.gem.gov.in'))
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function deepLinkForJob(scheme: string, jobId: string): string {
   return `${scheme}://analysis/${encodeURIComponent(jobId)}`;
 }
@@ -142,6 +160,10 @@ export function deepLinkForJob(scheme: string, jobId: string): string {
 export function parseJobDeepLink(url: string, scheme: string): string | null {
   const prefix = `${scheme}://analysis/`;
   if (!url.startsWith(prefix)) return null;
-  const id = decodeURIComponent(url.slice(prefix.length).split(/[?#]/)[0] ?? '');
-  return /^[A-Za-z0-9-]{8,64}$/.test(id) ? id : null;
+  try {
+    const id = decodeURIComponent(url.slice(prefix.length).split(/[?#]/)[0] ?? '');
+    return /^[A-Za-z0-9-]{8,64}$/.test(id) ? id : null;
+  } catch {
+    return null;
+  }
 }

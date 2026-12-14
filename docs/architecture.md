@@ -1,86 +1,43 @@
-# Architecture
+# How OnBusiness Tenders works
 
-OnBusiness GeM Tender Match helps Indian GeM sellers find suitable open tenders. A seller types what they supply; the backend returns the best 50 title/category matches immediately, deep-reads the first ten on demand, and ranks them against preferences that never leave the phone except for one transient ranking request.
+**The seller controls when document analysis starts.** Opening the app or typing “RO plant” searches a local catalog. Tapping **Find my best matches** starts document checks. The seller can fill in preferences while the worker reads the bids. After confirmation the app shows up to five recommendations with reasons, limits and links to the original evidence.
 
-## Components
+This describes the release candidate in this checkout. For observations from the deployed service see [release readiness](release-readiness.md).
 
-```mermaid
-flowchart LR
-  subgraph Phone
-    M[Expo mobile app<br/>SecureStore: prefs, job tokens, recent searches]
-  end
-  subgraph ap-south-1
-    R53[Route 53 A alias] --> ALB[Public ALB<br/>HTTPS ACM cert]
-    ALB -->|app port, ALB SG only| EC2
-    subgraph EC2[EC2 c7g.xlarge, AL2023 ARM64, Elastic IP]
-      API[FastAPI, 1 Uvicorn worker]
-      W[Durable worker loop<br/>leases, retries, batches]
-      P[Process pool max 2<br/>OCR + embeddings]
-      DB[(SQLite WAL + FTS5<br/>/var/lib/onbusiness-gem)]
-      ADM[Admin SPA static files]
-      LS[Litestream]
-    end
-    S3[(S3, KMS<br/>extracted text, index snapshots, backups)]
-    SNS[SNS platform apps<br/>FCM v1, APNs, APNs sandbox]
-    COG[Cognito user pool<br/>admins only]
-  end
-  BR[Bedrock Converse<br/>us-east-1 gpt-oss-120b]
-  GEM[GeM bidplus / fulfilment / mkp]
+## One request from start to finish
 
-  M -->|HTTPS| R53
-  API --- DB
-  W --- DB
-  W --> P
-  W -->|per-host limiter + circuit| GEM
-  W --> BR
-  API -->|rank, transient prefs| BR
-  W --> S3
-  LS --> S3
-  W --> SNS
-  ADM -->|PKCE| COG
-```
+1. **Refresh the catalog.** The existing worker checks each minute whether the production refresh is due. It starts at or after 05:00 IST by default and catches up after a restart. A successful manual refresh after that time also counts. The current catalog stays available while new GeM listing pages are staged. Only new or changed embedding inputs need work. Publication checks the row counts, commits the database version and swaps the vector matrix. A failed run preserves the last published version.
+2. **Find candidates.** The mobile app and admin preview use the same browse-only search. SQLite FTS5 matches keywords in title and category. A locally installed BGE small model embeds the query and compares it to the existing normalized title and category vectors. Weighted reciprocal rank fusion combines the first 200 results from each list, with 45% lexical and 55% vector weight. It returns up to 50 open, unexpired bids. If the database version and matrix briefly disagree, the query uses current keyword results alone. This step makes zero document or Bedrock requests.
+3. **Read on demand.** The explicit analysis action creates a job using a retry key. Production starts with 10 candidates. If fewer than five strong matches survive, it checks another 10, up to 30 in all. The local demonstration exercises all 50 in one batch. A durable queue shares work by bid and reuses current reads. The phone presents optional questions while this runs. A deep link to an unanswered draft asks the seller to finish it. It cannot silently reuse a different profile.
+4. **Extract evidence.** The worker downloads the main PDF and discovers buyer attachments through URI annotations. It checks the destination and file limits. PyMuPDF extracts native text, and pages with insufficient text go to English and Hindi Tesseract OCR. DOCX, XLSX, CSV, TSV and plain text also have local readers. Each line gets a source ID and page, sheet, cell or row information where available.
+5. **Understand the bid.** Deterministic rules parse labelled EMD, ePBG, turnover, experience, Startup and MSE terms. A separate table parser extracts items, quantities, units and delivery days. The extraction request to Bedrock contains numbered text lines from this bid, including attachments. It sends neither PDF bytes nor the seller profile. Limits are 40,000 characters per source and 96,000 total. Important conditions and the main header have priority. The reader validates claims against the lines actually supplied. The source viewer lets a seller inspect them. A disagreement between a listing deadline and the printed date, or between a printed quantity and a complete same-unit table, shows both values and prevents a strong match. An original bid document may predate a subsequent extension or reverse auction. Missing-file diagnostics stay internal.
+6. **Compare the shortlist.** After the batch settles, the phone sends this job's answers with its private token to the rank endpoint. The server applies known eligibility constraints first. For newly confirmed forms the phone also supplies the search words, even when the optional answers are empty. Older jobs retain their original sharing scope. Bedrock gets the confirmed inputs and compact summaries with the search position and cited excerpts from eligible bids. This is a comparison across candidates, separate from vector search and document extraction. The server filters unsupported claims and checks for closed or revised bids again before returning up to five. An older client can read the first three via the compatibility field. If ranking is unavailable, the app labels an eligibility-filtered search order without invented scores. Admission limits can still pause new analysis jobs.
+7. **Resume.** The phone polls in the foreground and pauses in the background. The server keeps reading and can send a generic notification through SNS. A completed shortlist in app memory is rechecked on reopen or resume with a status request. A local timer removes expired matches. Reopening after a cold app restart may need another rank request. Analysis access expires after 24 hours.
 
-Only Bedrock runtime calls leave ap-south-1 (to us-east-1, the proven region for this account). Everything persistent lives in ap-south-1.
+## Parallel work and cost controls
 
-## Request and data flow
+| Work | Default behaviour |
+| --- | --- |
+| Catalog pages | Starts with four concurrent requests and adapts up to 20, backing off when GeM throttles |
+| Tender reads | Up to 10 active workflows across jobs. The remaining candidates wait in SQLite |
+| Document parsing | When the remaining byte allowance covers two whole files, two buyer files can download in parallel per bid. At most ten buyer files download at once by default. Each download has a 180 second time limit including retries. Native PDF parsing and link discovery share one thread. OCR can use four separate processes |
+| Bedrock | Up to eight concurrent requests. The current model is `openai.gpt-oss-120b-1:0` in us-east-1. Extraction and ranking use different instructions. A malformed response can require repair |
+| Reuse | A read can be reused for 24 hours for the same revision. After revalidation, a previously validated result can be reused when the document inputs, prompt and model match |
+| Limits | Per-client admission, queue ceilings, token reservations and daily counters bound work. The current process can reuse the same rank response for five minutes. The seller form is never written to the server database |
 
-```mermaid
-sequenceDiagram
-  participant App as Mobile app
-  participant API as FastAPI
-  participant DB as SQLite
-  participant W as Worker
-  participant GeM
-  participant BR as Bedrock us-east-1
-  participant SNS
+## What is stored where
 
-  App->>API: POST /v1/search {query, start_analysis}
-  API->>DB: FTS5 top 200 (no PDF, no LLM)
-  API->>API: vector top 200 + weighted RRF
-  API->>DB: persist job (bid numbers + order only, token digest)
-  API-->>App: top 50 + job_id + one-time job_token
-  W->>DB: lease tender reads for candidates 1-10
-  W->>GeM: showbidDocument/{b_id} (RA parent fallback)
-  W->>W: PyMuPDF links -> SSRF filter -> attachments
-  W->>W: native text, Tesseract eng+hin on textless pages
-  W->>W: labelled rules (EMD, ePBG, MSE, Startup...)
-  W->>BR: one extraction call per uncached tender revision
-  W->>DB: cache structured read + evidence
-  W->>SNS: "Tender analysis ready" (job_id deep link only)
-  App->>API: POST /rank with SecureStore prefs (not logged, not stored)
-  API->>API: deterministic eligibility filter
-  API->>BR: one compact ranking call over structured summaries
-  API-->>App: best three, or "expanding" and queue next 10 (max 30)
-```
+| Location | Contents |
+| --- | --- |
+| Phone secure storage | Up to eight recent searches, preferences, up to five job records, job-specific answers, expiry, access keys and push registration references |
+| Phone memory | Completed personalized matches during this app session. The local web preview keeps all seller data in tab memory |
+| EC2 data volume in Mumbai | SQLite WAL for listing metadata, FTS5, embedding rows, tender files and revisions, structured reads, cited facts, work leases, job candidate order, token digests, usage and retention data |
+| Private S3 bucket in Mumbai | Compressed extracted text and tables, versioned search index artifacts and SQLite backup replicas. Downloaded PDFs are temporary inputs |
+| API memory | Loaded search matrix, rate counters, in-flight answer data and a bounded cache of ranking results. The database contains no seller profile table |
+| AWS services | Cognito protects deployed admin access. SNS manages optional delivery endpoints. Bedrock processes selected evidence and ranking inputs in us-east-1 |
 
-## Key decisions
+## Deployment boundaries
 
-- **One process, one Uvicorn worker.** The API and the durable worker loop share one process so SQLite has one owner and the in-process scheduler is never duplicated. CPU-heavy OCR and embedding work runs in a process pool of at most two workers.
-- **SQLite WAL is the system of record.** Leases, retries, idempotency and catalog checkpoints are all rows, so work survives restarts. Litestream replicates continuously to S3.
-- **Catalog builds are staged.** A refresh walks GeM into `catalog_run_rows`, embeds only new or changed rows into `catalog_run_embeddings`, verifies a new vector matrix, then commits tenders, FTS rows, embeddings and `catalog_version` in one transaction before swapping the in-memory matrix. A failed run leaves the served index untouched.
-- **Search never calls a model.** FTS5 (whole-token matching for terms of three characters or fewer) plus local bge-small-en-v1.5 vectors fused with weighted reciprocal-rank fusion.
-- **Rules own labelled fields; AI owns summaries.** EMD, ePBG, Startup/MSE relaxation, turnover and experience come from label-aware parsers and are never overwritten by the model. The model returns items, places and special requirements, each citing numbered source lines that are validated before storage.
-- **Preferences stay on the phone.** Ranking is client-assisted: the phone resends preferences for each ranking step; the server uses them in memory only.
-- **No scheduler.** Catalog refresh and rebuild are started manually from the admin dashboard. Only safety work (lease recovery, expiry, backups) runs automatically.
+The Expo seller app and React admin dashboard share the generated API contract and design tokens. A single Uvicorn process runs the FastAPI API and job worker. SQLite write transactions and the in-memory search index assume a single serving process. Use the existing one-instance architecture until there is a design for shared locks and index updates across processes. The dashboard requires a Cognito access token with the admins group in deployed environments. Local fixtures deliberately use a loopback owner identity.
 
-See `docs/adr/` for the individual decision records, `docs/data-model.md` for tables and `docs/gem-endpoints.md` for the external contract.
+See [operations](operations.md) for backup and recovery, [privacy](privacy.md) for retention, and [local development](local-development.md) for reproducible tests.

@@ -13,7 +13,7 @@ export function decodeBid(param: string | string[] | undefined): string {
   }
 }
 
-/** Calm wording for the catalog's last manual refresh time. */
+/** The last successful catalog publication, manual or scheduled. */
 export function relativeCatalogTime(iso: string | null, now: Date = new Date()): string {
   if (!iso) return 'The tender catalog has not been loaded yet.';
   const then = Date.parse(iso);

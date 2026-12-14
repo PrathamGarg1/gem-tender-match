@@ -18,4 +18,4 @@ If any step fails, the run is marked failed and the served tables and matrix are
 
 ## Consequences
 
-Extra disk use for staging rows during a run (deleted on success). There is no scheduler; the owner starts runs from the admin dashboard.
+Extra disk use for staging rows during a run (deleted on success). The existing worker starts the daily refresh at or after 05:00 IST in production. The dashboard still supports manual refresh and recovery.

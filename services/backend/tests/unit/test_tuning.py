@@ -16,6 +16,7 @@ PROD_PATH = "/onbusiness/gem-tender-match/prod/tuning"
 def aws_settings(**extra: Any) -> Settings:
     values: dict[str, Any] = {
         "app_env": "production",
+        "cognito_domain": "login.example.test",
         "object_store": "s3",
         "s3_bucket": "bucket",
         "cognito_user_pool_id": "pool",
@@ -101,3 +102,21 @@ def test_bounds() -> None:
     with pytest.raises(ValueError):
         Settings(app_env="test", gem_list_concurrency=0)
     assert Settings(app_env="test", gem_list_concurrency=50).gem_list_concurrency == 50
+
+
+def test_operator_can_bound_cold_reads_without_changing_browse_search() -> None:
+    ssm = FakeSsm({f"{PROD_PATH}/max-candidates-per-job": "10"})
+    tuned = apply_tuning(aws_settings(), ssm)
+    assert tuned.max_candidates_per_job == 10 and tuned.batch_size == 10
+    assert len(ssm.calls) == 1 and len(ssm.calls[0]) <= 10
+    invalid = FakeSsm({f"{PROD_PATH}/max-candidates-per-job": "51"})
+    assert apply_tuning(aws_settings(), invalid).max_candidates_per_job == 30
+
+
+def test_production_keeps_existing_read_limits_with_explicit_full_batch_opt_in() -> None:
+    prod = aws_settings()
+    assert (prod.batch_size, prod.max_candidates_per_job) == (10, 30)
+    configured = aws_settings(batch_size=50, max_candidates_per_job=50)
+    assert (configured.batch_size, configured.max_candidates_per_job) == (50, 50)
+    demo = Settings(app_env="test")
+    assert (demo.batch_size, demo.max_candidates_per_job) == (50, 50)

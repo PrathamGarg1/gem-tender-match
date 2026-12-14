@@ -130,6 +130,18 @@ def ocr_pdf_page(pdf_path: str, page_number: int, dpi: int, languages: str) -> P
         image = render_page(pdf_path, page_number, dpi)
         processed, result.rotation, result.skew_degrees = preprocess(image)
         result.lines, result.mean_confidence = ocr_image(processed, languages)
+        # OSD can decline short rotated headers even when enough text remains for OCR.
+        # Retry only low-confidence nonblank scans. Avoid accepting stray marks as words.
+        if not result.rotation and result.mean_confidence < 55 and any(processed.histogram()[:128]):
+            for turn in (90, 270, 180):
+                lines, confidence = ocr_image(processed.rotate(-turn, expand=True), languages)
+                if (
+                    confidence > result.mean_confidence
+                    and sum(len(_USEFUL.findall(line.text)) for line in lines) >= MIN_USEFUL_CHARS
+                ):
+                    result.lines, result.mean_confidence, result.rotation = lines, confidence, turn
+                    if confidence >= 85:
+                        break
     except Exception as exc:
         result.error_code = f"ocr_error:{type(exc).__name__}"
         return result

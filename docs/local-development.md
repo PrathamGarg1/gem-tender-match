@@ -4,7 +4,7 @@ Everything below runs without AWS credentials and without reaching GeM.
 
 ## One-time setup
 
-Requirements: Node 22 with pnpm 10, Python 3.12 with [uv](https://docs.astral.sh/uv/),
+Use Node 22.24.0 with pnpm 10.33.4, Python 3.12 with [uv](https://docs.astral.sh/uv/),
 Tesseract 5 with `eng` and `hin` language data, and `sqlite3`.
 
 ```bash
@@ -15,36 +15,24 @@ make fetch-model   # pinned bge-small-en-v1.5 into .local/models, SHA-256 verifi
 ## Run the whole stack
 
 ```bash
-make run-local
+make preview
 ```
 
-`scripts/local/run_local.sh` starts three processes and stops them all on Ctrl-C:
+1. Open [the dashboard](http://127.0.0.1:8000/admin/) and select **Refresh GeM and update index**. The first run publishes 54 sample tenders in six product families. The local dashboard uses an owner identity. Keep it on loopback.
+2. Open [the seller preview](http://127.0.0.1:8000/) and search for **RO plant**. Opening a bid before analysis shows listing details. Tap **Find my best matches**, add optional answers, confirm and inspect the original sources. The default preview uses eligibility rules with no paid inference.
+3. Try **Settings and privacy** to delete local data. The preview keeps seller state in tab memory. Reloading the page clears it. The native app uses Expo SecureStore.
+4. Stop the stack with Ctrl-C. Reruns reuse the SQLite database and extracted documents under `.local/run/`. Set `LOCAL_RUN_DIR` to another absolute directory to start with a fresh catalog.
 
-| Port | Process | Notes |
-|---|---|---|
-| 8090 | Fake GeM (`scripts/local/run_fake_gem.py`) | 36 open tenders in six product families (RO plant, solar street light, CCTV, desktop, office chair, water cooler). Each has a text main PDF with labelled EMD, ePBG, Startup and MSE lines; every fourth links a BoQ spreadsheet |
-| 8091 | Static JWKS | Public key for local admin tokens, because the API only fetches JWKS over HTTP(S) |
-| 8000 | API, worker and admin dashboard | SQLite and objects under `.local/run/` |
+`make run-local` runs just the API, worker, admin and fake GeM. The fake portal uses loopback port 8090. The API defaults to port 8000. Set `GEM_PORT` and `API_PORT` to change these.
 
-Defaults: `AI_PROVIDER=disabled` (reads finish with labelled rules only and `MODEL_INCOMPLETE`
-for the AI summary) and `PUSH_PROVIDER=disabled`. To exercise Bedrock locally, export AWS
-credentials for the owner account and `AI_PROVIDER=bedrock` before `make run-local`; this makes
-real, billed calls in us-east-1.
-
-### Admin dashboard
-
-Open `http://127.0.0.1:8000/admin/`. Cognito's hosted sign-in cannot run locally, so mint a
-local admin token signed by the key in `.local/dev-admin/` (created on first use, mode 0600,
-never committed) and call the admin API directly:
+### Browser verification
 
 ```bash
-TOKEN=$(uv --directory services/backend run python ../../scripts/local/dev_admin_token.py)
-curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: $(uuidgen)" \
-  http://127.0.0.1:8000/v1/admin/catalog/refresh
+pnpm exec playwright install chromium
+pnpm test:browser
 ```
 
-To use the dashboard itself with that token, put it in the page's session storage under
-`onbusiness.admin.tokens` as `{"accessToken": "<token>", "refreshToken": null, "expiresAt": <ms>}`.
+The suite uses a separate temporary database, the real local query embedder and scripted model responses. It checks the dashboard sign-in flow with a local identity fixture, publishing, browse-only search, form validation, ranking, evidence, resume, deletion, offline handling, small screens and both colour schemes. It never requires a live credential. Screenshots are under `.local/browser-results/`. Only set `USE_BUILT_ASSETS=1` when the web apps and shared packages have already been built from the current code.
 
 ### Mobile app against the local API
 
@@ -59,7 +47,7 @@ development build. The API listens on 127.0.0.1 by default; set `API_HOST=0.0.0.
 | `make backend-test` | Backend unit tests, integration tests against the fake GeM, and the end-to-end tests |
 | `make e2e` | Builds the TypeScript packages, then the end-to-end tests: real Uvicorn servers for the fake GeM and the API over HTTP, the seller and owner journeys, privacy checks on the database and logs, and the generated `@onbusiness/api-client` driving the same server from Node |
 | `make ts-test` | Mobile, admin, API client, design tokens, shared types and CDK tests |
-| `make lint`, `make backend-typecheck`, `make ts-typecheck` | Ruff, mypy (strict), ESLint, Prettier, `tsc` |
+| `make lint`, `make backend-typecheck`, `make ts-typecheck` | Ruff, mypy (strict), Prettier, `tsc` |
 | `make openapi-check` | Fails if `openapi.json` or the generated client is out of date |
 | `make cdk-synth` | Offline synth of both stacks with cdk-nag |
 

@@ -127,7 +127,7 @@ def test_adaptive_batches_10_20_then_stop_and_privacy(
     caplog.set_level(logging.DEBUG)
     seed(gem_state, 25)
     model = GatedModel(routing_model_reply(ranking_reply(strong=1)))
-    client, _ = make_client(model)
+    client, _ = make_client(model, batch_size=10, max_candidates_per_job=30)
 
     response = start(client)
     assert response.status_code == 200, response.text
@@ -178,7 +178,7 @@ def test_adaptive_batches_10_20_then_stop_and_privacy(
     rank_calls = [c for c in model.calls if c[0].startswith("You rank")]
     assert len(extraction_calls) == 25
     assert len(rank_calls) == 3
-    assert all(c[2] == 1536 for c in rank_calls)
+    assert all(c[2] == 3072 for c in rank_calls)
     assert SECRET_CAPABILITY in rank_calls[0][1]
 
     # Query text, preferences and the job token never reach the database or logs.
@@ -196,21 +196,31 @@ def test_adaptive_batches_10_20_then_stop_and_privacy(
     )
 
 
-def test_three_strong_matches_complete_after_first_batch(make_client: Any, gem_state: FakeGemState) -> None:
-    seed(gem_state, 15)
-    client, _ = make_client()
+def test_default_processes_entire_shortlist_and_ranks_five(make_client: Any, gem_state: FakeGemState) -> None:
+    seed(gem_state, 55)
+    client, model = make_client(ScriptedModel(routing_model_reply(ranking_reply(strong=5))))
     job = start(client).json()["analysis_job"]
     wait_status(client, job, "batch_ready")
     result = rank(client, job).json()
     assert result["status"] == "complete"
-    assert [r["strong_match"] for r in result["best_three"]] == [True, True, True]
-    assert result["processed_candidates"] == 10
-    assert result["more_candidates_available"] is True
+    assert job["batch_end"] == job["max_candidates"] == 50
+    assert [r["strong_match"] for r in result["recommendations"]] == [True] * 5
+    assert all(r["why"] for r in result["recommendations"])
+    assert result["best_three"] == result["recommendations"][:3]
+    assert result["processed_candidates"] == 50
+    assert result["more_candidates_available"] is False
+    assert len(model.calls) == 51
+    # The second search must reuse all 50 reads, including their evidence.
+    replay = start(client).json()["analysis_job"]
+    assert wait_status(client, replay, "batch_ready")["ready_count"] == 50
+    assert len(model.calls) == 51
 
 
 def test_stops_after_thirty_even_without_three_strong(make_client: Any, gem_state: FakeGemState) -> None:
     seed(gem_state, 35)
-    client, _ = make_client(ScriptedModel(routing_model_reply(ranking_reply(strong=0))))
+    client, _ = make_client(
+        ScriptedModel(routing_model_reply(ranking_reply(strong=0))), batch_size=10, max_candidates_per_job=30
+    )
     job = start(client).json()["analysis_job"]
     for expected in ((11, 20), (21, 30)):
         wait_status(client, job, "batch_ready")
@@ -262,12 +272,29 @@ def _job_count(client: TestClient) -> int:
         return int(conn.execute("SELECT COUNT(*) FROM analysis_jobs").fetchone()[0])
 
 
+def test_finished_reads_release_the_slot_even_when_seller_leaves_the_form(
+    make_client: Any, gem_state: FakeGemState
+) -> None:
+    seed(gem_state, 10)
+    client, _ = make_client()
+    job = start(client).json()["analysis_job"]
+    wait_status(client, job, "batch_ready")
+    assert start(client).status_code == 200
+    assert rank(client, job).status_code == 200
+
+
 def test_abuse_limits_reject_before_enqueue(make_client: Any, gem_state: FakeGemState) -> None:
     seed(gem_state, 10)
-    client, model = make_client(analysis_jobs_per_hour=2)
+    # The active slot is released as soon as reads finish. Pin the first batch in
+    # flight so the test cannot accidentally check an already finished analysis.
+    gate = GatedModel(routing_model_reply(ranking_reply(strong=3)))
+    client, model = make_client(model=gate, analysis_jobs_per_hour=2)
     first = start(client, ip="198.51.100.1")
     assert first.status_code == 200
-    busy = start(client, ip="198.51.100.1")
+    try:
+        busy = start(client, ip="198.51.100.1")
+    finally:
+        gate.gate.set()
     assert busy.status_code == 429 and busy.json()["error"]["code"] == "active_job_exists"
     assert busy.headers["Retry-After"]
     assert _job_count(client) == 1
@@ -276,9 +303,11 @@ def test_abuse_limits_reject_before_enqueue(make_client: Any, gem_state: FakeGem
     job = first.json()["analysis_job"]
     wait_status(client, job, "batch_ready")
     assert rank(client, job).json()["status"] == "complete"
-    assert start(client, ip="198.51.100.1").status_code == 200
     container = client.app.state.container
-    container.jobs._active_by_ip.clear()
+    assert not container.jobs._active_by_ip
+    second = start(client, ip="198.51.100.1")
+    assert second.status_code == 200
+    wait_status(client, second.json()["analysis_job"], "batch_ready")
     limited = start(client, ip="198.51.100.1")
     assert limited.status_code == 429 and limited.json()["error"]["code"] == "rate_limited"
     assert _job_count(client) == 2
@@ -389,3 +418,114 @@ def test_search_without_analysis_stores_nothing(make_client: Any, gem_state: Fak
     assert _job_count(client) == 0
     with sqlite3.connect(client.app.state.container.settings.database_path) as conn:
         assert conn.execute("SELECT COUNT(*) FROM idempotency_keys").fetchone()[0] <= 1
+
+
+def test_closed_expired_and_revised_tenders_are_not_ranked(make_client: Any, gem_state: FakeGemState) -> None:
+    seed(gem_state, 4)
+    client, model = make_client()
+    job = start(client).json()["analysis_job"]
+    bids = [c["bid_number"] for c in wait_status(client, job, "batch_ready")["candidates"]]
+    container = client.app.state.container
+    with container.db.write() as conn:
+        conn.execute("UPDATE tenders SET is_open = 0 WHERE bid_number = ?", (bids[0],))
+        conn.execute("UPDATE tenders SET end_at = '2020-01-01T00:00:00Z' WHERE bid_number = ?", (bids[1],))
+        conn.execute("UPDATE tenders SET listing_revision = 'changed' WHERE bid_number = ?", (bids[2],))
+    updated = wait_status(client, job, "batch_ready")["candidates"]
+    assert [r["is_open"] for r in updated] == [False, False, True, True]
+    assert updated[2]["listing_revision"] == "changed" and updated[2]["state"] == "not_read"
+    result = rank(client, job).json()
+    assert [r["bid_number"] for r in result["recommendations"]] == [bids[3]]
+    assert all(bid not in model.calls[-1][1] for bid in bids[:3])
+    assert container.catalog.status().open_tenders == 2
+    assert not client.get(f"/v1/tenders/{bids[1]}").json()["summary"]["is_open"]
+    revised = client.get(f"/v1/tenders/{bids[2]}").json()
+    assert revised["flags"]["stale"] and revised["read_status"] == "not_read"
+    for items in (
+        client.get("/v1/tenders").json()["items"],
+        client.post("/v1/search", json={"query": QUERY}).json()["candidates"],
+    ):
+        assert {r["bid_number"]: r["read_status"] for r in items} == {bids[2]: "not_read", bids[3]: "ready"}
+
+
+def test_no_ai_returns_eligible_documents_without_claiming_strong_matches(
+    make_client: Any, gem_state: FakeGemState
+) -> None:
+    seed(gem_state, 6)
+    client, _ = make_client()
+    client.app.state.container.model = None
+    job = start(client).json()["analysis_job"]
+    wait_status(client, job, "batch_ready")
+    result = rank(client, job).json()
+    assert result["status"] == "complete" and result["ranking_method"] == "rules"
+    assert len(result["recommendations"]) == 5
+    assert all(r["emd"]["normalized"] == 50000 and not r["strong_match"] for r in result["recommendations"])
+    assert not rank(client, job, {**PREFS, "max_emd_inr": 200}).json()["recommendations"]
+
+
+def test_retry_of_same_rank_is_free_but_changed_preferences_and_catalog_are_rechecked(
+    make_client: Any, gem_state: FakeGemState
+) -> None:
+    seed(gem_state, 6)
+    client, model = make_client()
+    job = start(client).json()["analysis_job"]
+    wait_status(client, job, "batch_ready")
+    first = rank(client, job).json()
+    assert first["ranking_method"] == "ai" and first["recommendations"]
+    assert rank(client, job).json() == first
+    assert len([call for call in model.calls if call[0].startswith("You rank")]) == 1
+    prefs = {**PREFS, "turnover_lakh": 200}
+    other = rank(client, job, prefs).json()
+    assert len([call for call in model.calls if call[0].startswith("You rank")]) == 2
+    closed = other["recommendations"][0]["bid_number"]
+    container = client.app.state.container
+    with container.db.write() as conn:
+        conn.execute("UPDATE tenders SET is_open=0 WHERE bid_number=?", (closed,))
+    result = rank(client, job, prefs).json()
+    assert closed not in [r["bid_number"] for r in result["recommendations"]]
+    assert len([call for call in model.calls if call[0].startswith("You rank")]) == 3
+    assert SECRET_CAPABILITY not in db_dump(client)
+    assert SECRET_CAPABILITY not in repr(container.jobs._recent_ranks)
+    container.jobs.expire(utcnow() + timedelta(days=2))
+    assert job["job_id"] not in container.jobs._recent_ranks
+
+
+def test_search_intent_only_enters_confirmed_ranking_and_does_not_reach_storage(
+    make_client: Any, gem_state: FakeGemState, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    seed(gem_state, 3)
+    client, model = make_client()
+    assert start(client, query="   ").status_code == 422
+    assert not model.calls
+    job = start(client).json()["analysis_job"]
+    assert wait_status(client, job, "batch_ready")["accepts_search_intent"]
+    assert all("purifierqq" not in call[1] for call in model.calls)
+    assert rank(client, job, {"search_intent": QUERY}).status_code == 200
+    assert rank(client, job, {"search_intent": QUERY}).status_code == 200
+    calls = [call for call in model.calls if call[0].startswith("You rank")]
+    assert len(calls) == 1
+    assert QUERY in calls[0][1] and '"search_position":1' in calls[0][1]
+    assert rank(client, job, {"search_intent": "x" * 201}).status_code == 422
+    assert "purifierqq" not in db_dump(client)
+    assert "purifierqq" not in repr(client.app.state.container.jobs._recent_ranks)
+    assert "purifierqq" not in caplog.text
+
+
+def test_listing_extension_is_visible_in_detail_and_downgrades_the_recommendation(
+    make_client: Any, gem_state: FakeGemState
+) -> None:
+    seed(gem_state, 1)
+    client, _ = make_client()
+    job = start(client).json()["analysis_job"]
+    bid = wait_status(client, job, "batch_ready")["candidates"][0]["bid_number"]
+    before = client.get(f"/v1/tenders/{bid}").json()
+    assert not any(c["field"] == "Closing time" for c in before["conflicts"])
+    with client.app.state.container.db.write() as conn:
+        conn.execute("UPDATE tenders SET end_at='2030-02-15T04:00:00Z' WHERE bid_number=?", (bid,))
+    current = client.get(f"/v1/tenders/{bid}").json()
+    conflict = next(c for c in current["conflicts"] if c["field"] == "Closing time")
+    assert "15 Feb 2030" in conflict["values"][0] and "15 Jan 2030" in conflict["values"][1]
+    assert conflict["evidence_ids"]
+    ranked = rank(client, job).json()["recommendations"][0]
+    assert not ranked["strong_match"]
+    assert any("deadlines" in line for line in ranked["cautions"])

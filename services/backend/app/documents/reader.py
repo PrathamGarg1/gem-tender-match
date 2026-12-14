@@ -16,7 +16,7 @@ import os
 import re
 import tempfile
 from collections.abc import Awaitable, Callable
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
@@ -111,7 +111,12 @@ class TenderReader:
         self.c = container
         s = container.settings
         self.zip_limits = ZipLimits(max_uncompressed=s.gem_max_unzipped_bytes, max_ratio=s.gem_max_zip_ratio)
+        # All native PyMuPDF work in this process shares one thread. Downloads,
+        # spreadsheet parsing, separate OCR processes and model calls can overlap.
+        self._pdf_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="native-pdf")
         self._ocr_pool: ProcessPoolExecutor | None = None
+        # Avoid multiplying memory pressure when all active bids have attachments.
+        self._attachment_slots = asyncio.Semaphore(max(s.active_tender_read_ceiling, 1))
 
     def ocr_pool(self) -> ProcessPoolExecutor:
         if self._ocr_pool is None:
@@ -121,6 +126,7 @@ class TenderReader:
         return self._ocr_pool
 
     def close(self) -> None:
+        self._pdf_worker.shutdown(cancel_futures=True)
         if self._ocr_pool is not None:
             self._ocr_pool.shutdown(cancel_futures=True)
             self._ocr_pool = None
@@ -130,10 +136,20 @@ class TenderReader:
     def main_url(self, b_id: str) -> str:
         return f"{self.c.settings.gem_bidplus_base_url.rstrip('/')}/showbidDocument/{b_id}"
 
+    async def _download(
+        self, url: str, *, headers: dict[str, str], priority: Priority, max_bytes: int | None = None
+    ) -> FetchResult:
+        assert self.c.gem is not None
+        try:
+            async with asyncio.timeout(self.c.settings.gem_document_timeout_s):
+                return await self.c.gem.fetch(url, headers=headers, priority=priority, max_bytes=max_bytes)
+        except TimeoutError as exc:
+            raise ReadError("document_timeout", retryable=True) from exc
+
     async def _try_pdf(self, b_id: str) -> FetchResult | None:
         base = self.c.settings.gem_bidplus_base_url.rstrip("/")
         try:
-            result = await self.c.gem.fetch(  # type: ignore[union-attr]
+            result = await self._download(
                 self.main_url(b_id),
                 headers={"Accept": "application/pdf,*/*", "Referer": f"{base}/all-bids"},
                 priority=Priority.INTERACTIVE,
@@ -214,7 +230,12 @@ class TenderReader:
                 Path(path).unlink()
 
     async def extract_with_ocr(self, data: bytes, stage: StageCallback | None = None) -> ExtractedFile:
-        extracted = await asyncio.to_thread(self._extract, data)
+        if data.startswith(b"%PDF"):
+            extracted = await asyncio.get_running_loop().run_in_executor(
+                self._pdf_worker, self._extract, data
+            )
+        else:
+            extracted = await asyncio.to_thread(self._extract, data)
         if extracted.file_type == "pdf" and extracted.textless_pages:
             if stage is not None:
                 await stage(ReadState.OCR_TEXTLESS_PAGES)
@@ -261,7 +282,14 @@ class TenderReader:
         age = utcnow() - parse_iso(checked)
         return age <= timedelta(hours=self.c.settings.deep_read_max_age_hours)
 
-    def _save_file(self, bid: str, revision: str, doc: SourceDocument, meta: dict[str, Any]) -> None:
+    def _save_file(
+        self,
+        bid: str,
+        revision: str,
+        doc: SourceDocument,
+        meta: dict[str, Any],
+        links: list[tuple[str, int | None]] | None = None,
+    ) -> None:
         key = None
         if doc.lines:
             key = text_key(bid, revision, doc.file_id)
@@ -274,15 +302,18 @@ class TenderReader:
                 "INSERT INTO tender_files (file_id, bid_number, listing_revision, role, position, original_url, "
                 "exact_url, source_page, file_name, file_type, s3_text_key, page_or_sheet_count, native_text_units, "
                 "ocr_units, ocr_failed_units, status, ocr_incomplete, error_code, fetched_at, checked_at, http_etag, "
-                "last_modified) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
-                "ON CONFLICT(file_id) DO UPDATE SET file_name = excluded.file_name, file_type = excluded.file_type, "
+                "last_modified, manifest_count, content_bytes, table_row_count) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                "ON CONFLICT(file_id) DO UPDATE SET role = excluded.role, position = excluded.position, "
+                "source_page = excluded.source_page, file_name = excluded.file_name, file_type = excluded.file_type, "
                 "s3_text_key = excluded.s3_text_key, page_or_sheet_count = excluded.page_or_sheet_count, "
                 "native_text_units = excluded.native_text_units, ocr_units = excluded.ocr_units, "
                 "ocr_failed_units = excluded.ocr_failed_units, status = excluded.status, "
                 "ocr_incomplete = excluded.ocr_incomplete, error_code = excluded.error_code, "
                 "fetched_at = COALESCE(excluded.fetched_at, tender_files.fetched_at), checked_at = excluded.checked_at, "
-                "http_etag = COALESCE(excluded.http_etag, tender_files.http_etag), "
-                "last_modified = COALESCE(excluded.last_modified, tender_files.last_modified)",
+                "http_etag = excluded.http_etag, last_modified = excluded.last_modified, "
+                "manifest_count = excluded.manifest_count, content_bytes = excluded.content_bytes, "
+                "table_row_count = excluded.table_row_count",
                 (
                     doc.file_id,
                     bid,
@@ -306,8 +337,37 @@ class TenderReader:
                     now,
                     meta.get("etag"),
                     meta.get("last_modified"),
+                    len(links) if links is not None else None,
+                    meta.get("content_bytes"),
+                    len(doc.table_rows),
                 ),
             )
+            if links is not None:
+                # Commit the complete ordered set with the main row. A retry can resume even
+                # if the very first attachment timed out. Drop links removed in a revised PDF.
+                keep = {doc.source_url, *(url for url, _ in links)}
+                existing = conn.execute(
+                    "SELECT file_id, exact_url, role FROM tender_files WHERE bid_number=? AND listing_revision=?",
+                    (bid, revision),
+                ).fetchall()
+                conn.executemany(
+                    "DELETE FROM tender_files WHERE file_id=?",
+                    [
+                        (r["file_id"],)
+                        for r in existing
+                        if r["exact_url"] not in keep
+                        or (r["role"] == "main" and r["exact_url"] != doc.source_url)
+                    ],
+                )
+                conn.executemany(
+                    "INSERT INTO tender_files (file_id, bid_number, listing_revision, role, position, "
+                    "original_url, exact_url, source_page, status) VALUES (?,?,?,'attachment',?,?,?,?,'pending') "
+                    "ON CONFLICT(file_id) DO UPDATE SET position=excluded.position, source_page=excluded.source_page",
+                    [
+                        (file_id_for(bid, revision, url), bid, revision, pos, url, url, page)
+                        for pos, (url, page) in enumerate(links, 1)
+                    ],
+                )
 
     def _from_cache(self, row: Any, role: str) -> SourceDocument | None:
         if row["status"] in ("extracted", "ocr_incomplete"):
@@ -319,9 +379,11 @@ class TenderReader:
         else:
             return None
         tables: list[dict[str, Any]] = []
-        if row["s3_text_key"]:
+        if row["s3_text_key"] and row["table_row_count"] != 0:
             raw_tables = self.c.objects.get_bytes(tables_key(row["s3_text_key"]))
             tables = decode_jsonl_gz(raw_tables) if raw_tables else []
+            if row["table_row_count"] is not None and len(tables) != row["table_row_count"]:
+                return None
         return SourceDocument(
             table_rows=tables,
             file_id=row["file_id"],
@@ -350,76 +412,110 @@ class TenderReader:
         bid = normalize_bid_number(tender.bid_number) or tender.bid_number
         cache = self._cached_files(bid, revision)
         main_row = next((r for r in cache.values() if r["role"] == "main"), None)
-        main_doc: SourceDocument | None = None
-        main_bytes: bytes | None = None
-        main_url: str
-
-        await stage(ReadState.FETCH_MAIN_PDF)
-        if main_row is not None and self._fresh(main_row):
-            main_doc = self._from_cache(main_row, "main")
-        if main_doc is None and main_row is not None and self._conditional_headers(main_row):
-            main_doc = await self._revalidate(main_row, "main")
-        if main_doc is not None:
-            main_url = main_doc.source_url
-        else:
-            used_b_id, result = await self.fetch_main_pdf(tender)
-            main_url = self.main_url(used_b_id)
-            main_bytes = result.body
-            await stage(ReadState.EXTRACT_NATIVE_TEXT)
-            try:
-                extracted = await self.extract_with_ocr(main_bytes, stage)
-            except ExtractionError as exc:
-                raise ReadError(exc.code, retryable=False) from exc
-            main_doc = self._to_source(bid, revision, "main", 0, main_url, "bid-document.pdf", extracted)
-            self._save_file(
-                bid,
-                revision,
-                main_doc,
-                self._meta(extracted, result, None),
-            )
-
-        bundle = DocumentBundle(main_pdf_url=main_url, sources=[main_doc])
-        bundle.ocr_incomplete = main_doc.ocr_incomplete
-
-        await stage(ReadState.DISCOVER_LINKS)
         attachment_rows = sorted(
             (r for r in cache.values() if r["role"] == "attachment"), key=lambda r: r["position"]
         )
-        if main_bytes is not None:
-            discovery = discover(main_bytes, self.c.gem.policy)  # type: ignore[union-attr]
-            links = [(link.url, link.page) for link in discovery.candidates]
+        if main_row is not None and main_row["manifest_count"] != len(attachment_rows):
+            # Legacy or incomplete manifest. A conditional 304 cannot recover missing links.
+            main_row = None
+
+        await stage(ReadState.FETCH_MAIN_PDF)
+        main_doc, changed = await self._reuse_file(main_row, "main")
+        links: list[tuple[str, int | None]]
+        if main_doc is not None:
+            assert main_row is not None
+            main_url = main_doc.source_url
+            main_size = main_row["content_bytes"]
+            await stage(ReadState.DISCOVER_LINKS)
+            links = [(r["original_url"], r["source_page"]) for r in attachment_rows]
+        else:
+            if changed and changed.body.startswith(b"%PDF") and main_row is not None:
+                result = changed
+                main_url = main_row["original_url"]
+            else:
+                used_b_id, result = await self.fetch_main_pdf(tender)
+                main_url = self.main_url(used_b_id)
+            main_size = len(result.body)
+            await stage(ReadState.EXTRACT_NATIVE_TEXT)
+            try:
+                extracted = await self.extract_with_ocr(result.body, stage)
+            except ExtractionError as exc:
+                raise ReadError(exc.code, retryable=False) from exc
+            main_doc = self._to_source(bid, revision, "main", 0, main_url, "bid-document.pdf", extracted)
+            await stage(ReadState.DISCOVER_LINKS)
+            assert self.c.gem is not None
+            discovery = await asyncio.get_running_loop().run_in_executor(
+                self._pdf_worker, discover, result.body, self.c.gem.policy
+            )
+            links = [(link.url, link.page) for link in discovery.candidates if link.url != main_url]
             for link, code in discovery.rejected:
                 log.info(
                     "attachment link rejected",
                     extra={"bid_number": bid, "error_code": code, "page": link.page},
                 )
-        else:
-            links = [(r["original_url"], r["source_page"]) for r in attachment_rows]
-        bundle.attachments_expected = len(links)
+            await asyncio.to_thread(
+                self._save_file, bid, revision, main_doc, self._meta(extracted, result, None), links
+            )
+            cache = self._cached_files(bid, revision)
 
+        bundle = DocumentBundle(main_pdf_url=main_url, sources=[main_doc])
+        bundle.ocr_incomplete = main_doc.ocr_incomplete
+        bundle.attachments_expected = len(links)
         await stage(ReadState.FETCH_ATTACHMENTS)
-        budget = self.c.settings.gem_max_tender_bytes - (len(main_bytes) if main_bytes else 0)
-        for position, (url, page) in enumerate(links, start=1):
-            row = cache.get(url)
-            doc: SourceDocument | None = None
-            if row is not None and self._fresh(row):
-                doc = self._from_cache(row, "attachment")
-            if doc is None and row is not None and self._conditional_headers(row):
-                doc = await self._revalidate(row, "attachment")
-            if doc is None:
-                doc, used = await self._fetch_attachment(
-                    bid, revision, position, url, page, main_url, budget, stage
-                )
+        budget = self.c.settings.gem_max_tender_bytes - main_size
+
+        async def attachment(position: int, available: int) -> tuple[SourceDocument, int, bool]:
+            url, page = links[position - 1]
+            async with self._attachment_slots:
+                try:
+                    row = cache.get(url)
+                    cached, replacement = await self._reuse_file(row, "attachment", available, main_url)
+                    if cached is not None:
+                        assert row is not None
+                        return cached, int(row["content_bytes"]), True
+                    doc, used = await self._fetch_attachment(
+                        bid, revision, position, url, page, main_url, available, stage, replacement
+                    )
+                    return doc, used, False
+                except ReadError as exc:
+                    if exc.code not in ("timeout", "document_timeout"):
+                        raise
+                    # A timed-out optional file must not hold every other bid in the
+                    # batch through the long retry schedule for mandatory documents.
+                    fid = file_id_for(bid, revision, url)
+                    doc = SourceDocument(
+                        fid, "attachment", position, url, None, None, "failed", [], error_code=exc.code
+                    )
+                    await asyncio.to_thread(self._save_file, bid, revision, doc, {"source_page": page})
+                    return doc, 0, False
+
+        position = 1
+        while position <= len(links):
+            # Reserve an entire per-file allowance before starting a second request.
+            # When space runs low, process in order using only the remaining bytes.
+            per_file = self.c.settings.gem_max_file_bytes
+            count = 2 if position < len(links) and 0 < 2 * per_file <= budget else 1
+            available = max(0, min(budget, per_file))
+            # Let both siblings checkpoint before propagating a retry. The order
+            # of evidence and file positions must never depend on network latency.
+            results = await asyncio.gather(
+                *(attachment(i, available) for i in range(position, position + count)),
+                return_exceptions=True,
+            )
+            for saved in results:
+                if isinstance(saved, BaseException):
+                    raise saved
+                doc, used, reused = saved
                 budget -= used
-            else:
-                bundle.used_cache = True
-            bundle.sources.append(doc)
-            if doc.status in ("extracted", "ocr_incomplete"):
-                bundle.attachments_read += 1
-            if doc.ocr_incomplete:
-                bundle.ocr_incomplete = True
-            if doc.status not in ("extracted", "ocr_incomplete"):
-                bundle.source_incomplete = True
+                bundle.used_cache |= reused
+                bundle.sources.append(doc)
+                if doc.status in ("extracted", "ocr_incomplete"):
+                    bundle.attachments_read += 1
+                else:
+                    bundle.source_incomplete = True
+                if doc.ocr_incomplete:
+                    bundle.ocr_incomplete = True
+            position += count
 
         failed = bundle.attachments_expected - bundle.attachments_read
         if failed:
@@ -432,6 +528,7 @@ class TenderReader:
 
     def _meta(self, extracted: ExtractedFile, result: FetchResult | None, page: int | None) -> dict[str, Any]:
         return {
+            "content_bytes": len(result.body) if result else None,
             "units": extracted.unit_count,
             "native_units": extracted.native_units,
             "ocr_units": extracted.ocr_units,
@@ -465,24 +562,46 @@ class TenderReader:
             error_code=extracted.error_code,
         )
 
-    async def _revalidate(self, row: Any, role: str) -> SourceDocument | None:
-        """Bounded conditional request for a cached file older than the reuse window."""
+    async def _reuse_file(
+        self, row: Any, role: str, budget: int | None = None, referer: str | None = None
+    ) -> tuple[SourceDocument | None, FetchResult | None]:
+        """Return cached text or a changed response, avoiding a second GET on a conditional 200."""
+        if (
+            row is None
+            or row["content_bytes"] is None
+            or row["status"] not in ("extracted", "ocr_incomplete", "unsupported")
+        ):
+            return None, None
+        limit = self.c.settings.gem_max_file_bytes
+        if budget is not None:
+            limit = min(limit, budget)
+        if row["content_bytes"] > limit:
+            return None, None
+        if self._fresh(row):
+            return await asyncio.to_thread(self._from_cache, row, role), None
+        headers = self._conditional_headers(row)
+        if not headers:
+            return None, None
+        if referer:
+            headers["Referer"] = referer
         try:
-            result = await self.c.gem.fetch(  # type: ignore[union-attr]
-                row["original_url"], headers=self._conditional_headers(row), priority=Priority.INTERACTIVE
+            result = await self._download(
+                row["original_url"], headers=headers, priority=Priority.INTERACTIVE, max_bytes=limit
             )
-        except FetchError:
-            return None
+        except FetchError as exc:
+            if exc.retryable:
+                raise ReadError(exc.code, retryable=True) from exc
+            return None, None
         if result.status != 304:
-            return None
-        doc = self._from_cache(row, role)
+            return None, result
+        doc = await asyncio.to_thread(self._from_cache, row, role)
         if doc is not None:
             with self.c.db.write() as conn:
                 conn.execute(
                     "UPDATE tender_files SET checked_at = ? WHERE file_id = ?",
                     (iso(utcnow()), row["file_id"]),
                 )
-        return doc
+        return doc, None
 
     async def _fetch_attachment(
         self,
@@ -494,6 +613,7 @@ class TenderReader:
         referer: str,
         budget: int,
         stage: StageCallback,
+        changed: FetchResult | None = None,
     ) -> tuple[SourceDocument, int]:
         fid = file_id_for(bid, revision, url)
 
@@ -505,7 +625,7 @@ class TenderReader:
         if budget <= 0:
             return failed("tender_byte_budget_exceeded"), 0
         try:
-            result = await self.c.gem.fetch(  # type: ignore[union-attr]
+            result = changed or await self._download(
                 url,
                 headers={"Referer": referer},
                 priority=Priority.INTERACTIVE,
@@ -524,9 +644,14 @@ class TenderReader:
             doc = SourceDocument(
                 fid, "attachment", position, url, name, None, status, [], error_code=exc.code
             )
-            self._save_file(bid, revision, doc, {"source_page": page, "etag": result.etag})
+            self._save_file(
+                bid,
+                revision,
+                doc,
+                {"source_page": page, "etag": result.etag, "content_bytes": len(result.body)},
+            )
             return doc, len(result.body)
         await stage(ReadState.FETCH_ATTACHMENTS)
         doc = self._to_source(bid, revision, "attachment", position, url, name, extracted)
-        self._save_file(bid, revision, doc, self._meta(extracted, result, page))
+        await asyncio.to_thread(self._save_file, bid, revision, doc, self._meta(extracted, result, page))
         return doc, len(result.body)

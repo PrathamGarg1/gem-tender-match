@@ -1,19 +1,15 @@
-# ADR 0003: Client-assisted ranking with transient preferences
+# ADR 0003. Client-assisted ranking with transient preferences
 
-Status: accepted
-
-## Context
-
-Seller preferences (states, capabilities, EMD tolerance, Startup/MSE status, turnover, experience) must never be stored on the server, yet adaptive expansion from 10 to 20 to 30 candidates depends on them.
+Accepted and updated on 14 December 2026.
 
 ## Decision
 
-- The phone stores preferences in Expo SecureStore and sends them only in `POST /v1/analysis-jobs/{id}/rank`.
-- The server applies deterministic eligibility rules in memory and makes one compact Bedrock call over structured summaries (never raw PDF text).
-- When fewer than three strong matches exist and fewer than 30 candidates were processed, the server atomically queues the next 10 and returns `expanding`. The phone waits for the batch, then resends its preferences.
-- Remote push fires only when an extraction batch is ready. Personalized results are never pushed.
-- Request bodies on rank, search and notification endpoints are never logged; Bedrock invocation logging stays disabled.
+The phone stores preferences in Expo SecureStore. Each job owns its own answer snapshot. Only the rank request submits the answers to the backend. It includes search words for jobs confirmed on the new form when the server supports them. The server evaluates known eligibility requirements first and passes compact bid summaries, short cited excerpts and seller answers to the model.
+
+Production checks groups of 10, up to 30 candidates. Fewer than five strong matches can trigger the next group. The local demo checks all 50 candidates in one batch. The phone waits until that batch is ready before requesting another comparison. A notification says the document batch is ready without including individual matches or profile data.
+
+A bounded, five-minute response cache in the server process reduces repeat model calls after a lost response. Its key covers the validated inputs and current document revisions. It stores no raw seller form. Job-specific results do not go into the shared document cache.
 
 ## Consequences
 
-If the app is closed, expansion pauses after the current batch until the phone reopens and resends preferences. This is the intended privacy trade-off.
+Reading continues in the background. The owner of the job token must return with the preferences to request a ranking. The API supports older clients through the first three entries in `best_three`. New clients use `recommendations` and `ranking_method`.

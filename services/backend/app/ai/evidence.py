@@ -144,12 +144,34 @@ class ModelInput:
 
 def _label(index: int, source: SourceDocument) -> str:
     kind = "Main bid document" if source.role == "main" else f"Attachment {source.position}"
-    name = f' "{source.file_name}"' if source.file_name else ""
+    name = f' "{source.file_name[:160]}"' if source.file_name else ""
     return f"=== Source S{index + 1}: {kind}{name} ({source.file_type or 'unknown'}) ==="
 
 
 def _cost(line: EvidenceLine) -> int:
     return len(line.text) + len(str(line.line_no)) + 4
+
+
+# Long BOQs often precede the buyer's extra conditions on the last pages.
+# Keep a condition and the following value together even if the middle is cut.
+_CONDITION = re.compile(
+    r"\b(?:buyer\s+added|additional\s+(?:terms|conditions)|rejection|reject(?:ed)?|"
+    r"ineligible|disqualifi\w*|mandatory|shall\s+(?:not|only)|must\s+(?:not|have)|"
+    r"warranty|turnover|past\s+performance|experience\s+criteria|installation|"
+    r"delivery\s+period|bid\s+security|EMD|ePBG|OEM\s+authori[sz]ation)\b"
+    r"|अनिवार्य|अस्वीकृत|पात्रता|अतिरिक्त शर्त",
+    re.IGNORECASE,
+)
+
+
+def _priority_order(lines: list[EvidenceLine], header: int) -> list[EvidenceLine]:
+    priority = dict.fromkeys(range(min(len(lines), header)))
+    for index in range(header, len(lines)):
+        if _CONDITION.search(lines[index].text):
+            priority[index] = None
+            if index + 1 < len(lines):
+                priority[index + 1] = None
+    return [lines[i] for i in priority] + [line for i, line in enumerate(lines) if i not in priority]
 
 
 def budget_evidence(
@@ -159,37 +181,45 @@ def budget_evidence(
     max_total_chars: int = MAX_TOTAL_CHARS,
     header_lines: int = MAIN_HEADER_LINES,
 ) -> ModelInput:
-    """Select lines for one model call: main header first, then round-robin across sources."""
+    """Prioritise the main header and buyer conditions, then share space across sources."""
     per_source = [evidence.for_source(i) for i in range(len(evidence.sources))]
     labels = [_label(i, s) for i, s in enumerate(evidence.sources)]
-    total = sum(len(label) + 1 for label in labels)
+    total = 0
     used = [0] * len(per_source)
-    cursor = [0] * len(per_source)
     chosen: set[int] = set()
+    # Reserve source labels first. Even extreme file counts must respect the prompt limit.
+    for i, label in enumerate(labels):
+        if total + len(label) + 1 > max_total_chars:
+            labels = labels[:i]
+            break
+        total += len(label) + 1
 
-    def take(i: int) -> bool:
+    def take(i: int, line: EvidenceLine) -> bool:
         nonlocal total
-        line = per_source[i][cursor[i]]
         cost = _cost(line)
         if used[i] + cost > max_source_chars or total + cost > max_total_chars:
             return False
         chosen.add(line.line_no)
         used[i] += cost
         total += cost
-        cursor[i] += 1
         return True
 
-    if per_source:
-        while cursor[0] < min(header_lines, len(per_source[0])) and take(0):
-            pass
-
-    active = [i for i in range(len(per_source)) if cursor[i] < len(per_source[i])]
+    active = {}
+    for i in range(len(labels)):
+        lines = per_source[i]
+        if i == 0:
+            for line in lines[:header_lines]:
+                take(i, line)
+            lines = lines[header_lines:]
+        active[i] = iter(_priority_order(lines, 4 if i else 0))
     while active:
-        still: list[int] = []
-        for i in active:
-            if take(i) and cursor[i] < len(per_source[i]):
-                still.append(i)
-        active = still
+        for i in list(active):
+            for line in active[i]:
+                # Skip an oversized row without losing all the following rows.
+                if take(i, line):
+                    break
+            else:
+                del active[i]
 
     blocks: list[str] = []
     for i, label in enumerate(labels):

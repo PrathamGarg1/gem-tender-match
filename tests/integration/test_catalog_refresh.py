@@ -276,3 +276,65 @@ def test_interrupted_run_resumes_after_restart(app_factory: Any, gem_state: Fake
         assert status["open_tenders"] == 25
         assert status["stale"] is False
         assert status["catalog_version"] == 1
+
+
+def test_daily_refresh_uses_ist_and_shared_manual_lock(client: TestClient, gem_state: FakeGemState) -> None:
+    from datetime import UTC, datetime
+
+    from app.api.models import CatalogRunMode
+    from app.db.database import set_setting
+
+    seed(gem_state, 2)
+    c = client.app.state.container
+    catalog = c.catalog
+    before = datetime(2031, 3, 2, 23, 29, tzinfo=UTC)
+    due = datetime(2031, 3, 2, 23, 30, tzinfo=UTC)  # 05:00 IST on 3 March
+    assert catalog.status().daily_refresh_hour_ist is None and catalog.refresh_if_due(due) is None
+    c.settings.catalog_daily_refresh_hour_ist = 5
+    assert catalog.status().daily_refresh_hour_ist == 5
+    assert catalog.refresh_if_due(before) is None
+    manual, _ = catalog.start(CatalogRunMode.refresh, str(uuid.uuid4()))
+    assert catalog.refresh_if_due(due) is None
+    client.portal.call(catalog.execute, manual.run_id)
+    scheduled = client.portal.call(catalog.refresh_if_due, due)
+    assert scheduled and wait(client, scheduled)["status"] == "succeeded"
+    assert catalog.refresh_if_due(due) is None
+    assert len(catalog.list_runs()) == 2
+    with c.db.write() as conn:
+        set_setting(conn, "last_successful_refresh_at", "2031-03-03T23:45:00Z")
+    assert catalog.refresh_if_due(datetime(2031, 3, 4, 0, 0, tzinfo=UTC)) is None
+    c.settings.catalog_daily_refresh_hour_ist = -1
+    assert catalog.status().daily_refresh_hour_ist is None
+
+
+def test_search_does_not_mix_generations_during_publish(
+    client: TestClient, gem_state: FakeGemState, monkeypatch: Any
+) -> None:
+    from dataclasses import replace
+
+    from app.db.database import set_setting
+
+    seed(gem_state, 5)
+    wait(client, start(client)["run_id"])
+    container = client.app.state.container
+    service = container.search
+    snapshot = container.vectors.snapshot
+    assert snapshot and snapshot.catalog_version == 1
+    embed = service._embedder.embed_query
+    calls = []
+
+    def publish_during_query(query: str) -> Any:
+        calls.append(query)
+        with container.db.write() as conn:
+            set_setting(conn, "catalog_version", "2")
+        return embed(query)
+
+    monkeypatch.setattr(service._embedder, "embed_query", publish_during_query)
+    # No lexical match. A stale vector must never produce a hit in version 2.
+    result = service.search("doesnotmatchanything", 5)
+    assert calls == ["doesnotmatchanything"]
+    assert result.catalog_version == 2 and not result.hits
+    assert service.search("membrane", 5).hits == []
+    assert service.search("Osmosis", 5).hits
+    container.vectors.swap(replace(snapshot, catalog_version=2))
+    assert service.search("doesnotmatchanything", 5).hits

@@ -1,9 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ScrollView, View, RefreshControl, Alert, Platform, AppState } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { ApiClientError, type EvidenceReference, type TenderDetail } from '@onbusiness/api-client';
-import { friendlyError, formatIst, READ_STATUS_LABELS } from '@onbusiness/shared-types';
+import {
+  friendlyError,
+  formatIst,
+  isDocumentUrl,
+  READ_STATUS_LABELS,
+} from '@onbusiness/shared-types';
 import { useApi } from '../../src/api';
 import { requirementText } from '../../src/components/RecommendationCard';
 import { StatusPill } from '../../src/components/StatusPill';
@@ -11,8 +16,37 @@ import { AppButton, AppText, Banner, Card, SectionTitle, Skeleton } from '../../
 import { decodeBid } from '../../src/format';
 import { useTheme } from '../../src/theme';
 
+const KEY_TERMS = [
+  'emd_amount',
+  'emd_required',
+  'epbg_percentage',
+  'epbg_required',
+  'epbg_duration_months',
+  'min_turnover_lakh',
+  'experience_years',
+  'startup_relaxation',
+  'startup_relaxation_experience',
+  'startup_relaxation_turnover',
+  'mse_relaxation',
+  'mse_relaxation_experience',
+  'mse_relaxation_turnover',
+  'delivery_days',
+  'documents_required',
+  'past_performance_percent',
+];
+function termPriority(key: string) {
+  const i = KEY_TERMS.indexOf(key);
+  return i < 0 ? KEY_TERMS.length : i;
+}
+
 function openUrl(url: string) {
-  void WebBrowser.openBrowserAsync(url);
+  if (!isDocumentUrl(url, __DEV__ || Platform.OS === 'web')) {
+    Alert.alert('Unable to open document', 'This link is not a recognised GeM document address.');
+    return;
+  }
+  void WebBrowser.openBrowserAsync(url).catch(() =>
+    Alert.alert('Unable to open document', 'Check your connection and try again.'),
+  );
 }
 
 function EvidenceToggle({
@@ -99,42 +133,88 @@ function Fact({
   );
 }
 
-function fileStatus(status: string, code: string | null): string {
-  if (status === 'extracted') return 'Read';
-  if (status === 'ocr_incomplete') return 'Partly read: some scanned pages unreadable';
-  if (status === 'unsupported') return 'File type not supported, open it yourself';
-  return `Could not be read${code ? ` (${code.replace(/_/g, ' ')})` : ''}`;
-}
-
-const HEADER_KEYS = new Set(['emd_amount']);
-
 export default function TenderDetailScreen() {
   const api = useApi();
   const { spacing } = useTheme();
   const params = useLocalSearchParams<{ bid: string }>();
   const bid = decodeBid(params.bid);
   const [detail, setDetail] = useState<TenderDetail | null>(null);
+  const request = useRef(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const [rowsShown, setRowsShown] = useState(10);
+  const [moreTerms, setMoreTerms] = useState(false);
+  const [showEarlier, setShowEarlier] = useState(false);
+  const [foreground, setForeground] = useState(AppState.currentState !== 'background');
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    const id = ++request.current;
+    setRefreshing(true);
     setError(null);
     try {
-      setDetail(await api.tender(bid));
+      const value = await api.tender(bid);
+      if (id === request.current) setDetail(value);
     } catch (e) {
-      setError(friendlyError(e instanceof ApiClientError ? e.code : undefined));
+      if (id === request.current)
+        setError(friendlyError(e instanceof ApiClientError ? e.code : undefined));
+    } finally {
+      if (id === request.current) setRefreshing(false);
     }
   }, [api, bid]);
 
   useEffect(() => {
+    setDetail(null);
+    setRowsShown(10);
+    setMoreTerms(false);
+    setShowEarlier(false);
     void load();
+    const subscription = AppState.addEventListener('change', (status) => {
+      setForeground(status === 'active');
+      if (status === 'active') void load();
+    });
+    return () => {
+      request.current++;
+      subscription.remove();
+    };
   }, [load]);
+
+  useEffect(() => {
+    if (
+      !foreground ||
+      !detail ||
+      refreshing ||
+      error ||
+      ['not_read', 'ready', 'failed', 'incomplete'].includes(detail.read_status)
+    )
+      return;
+    const timer = setTimeout(() => void load(), 5000);
+    return () => clearTimeout(timer);
+  }, [foreground, detail, refreshing, error, load]);
+
+  useEffect(() => {
+    if (!foreground || !detail?.summary.is_open || !detail.summary.end_at) return;
+    const until = Date.parse(detail.summary.end_at) - Date.now();
+    if (!Number.isFinite(until) || until > 2147483647) return;
+    // The server might be unreachable at closing time.
+    const timer = setTimeout(
+      () => {
+        setDetail((current) =>
+          current === detail
+            ? { ...detail, summary: { ...detail.summary, is_open: false } }
+            : current,
+        );
+      },
+      Math.max(0, until),
+    );
+    return () => clearTimeout(timer);
+  }, [foreground, detail]);
 
   const evidence = useMemo(
     () => new Map((detail?.evidence ?? []).map((e) => [e.evidence_id, e])),
     [detail],
   );
 
-  if (error) {
+  if (error && !detail) {
     return (
       <View style={{ padding: spacing.md }}>
         <Banner
@@ -148,34 +228,60 @@ export default function TenderDetailScreen() {
   if (!detail) return <Skeleton lines={8} testID="detail-skeleton" />;
 
   const s = detail.summary;
-  const emd = detail.requirements.find((r) => r.key === 'emd_amount');
+  const emd =
+    !detail.flags.stale &&
+    detail.requirements.find((r) => r.key === 'emd_amount' && r.status !== 'absent');
   const read = detail.read_status === 'ready' || detail.read_status === 'incomplete';
-  const place = detail.places[0];
-  const items = detail.items.length > 0 ? detail.items : detail.boq_rows;
+  const place = !detail.flags.stale && detail.places[0];
+  const items = [
+    ...detail.boq_rows,
+    ...detail.items.filter(
+      (item) =>
+        !detail.boq_rows.some(
+          (row) =>
+            row.name.trim().toLowerCase() === item.name.trim().toLowerCase() &&
+            (item.quantity == null || item.quantity === row.quantity),
+        ),
+    ),
+  ];
+  const facts = detail.requirements
+    .filter((r) => r.status !== 'absent')
+    .sort(
+      (a, b) =>
+        Number(b.status === 'conflict') - Number(a.status === 'conflict') ||
+        termPriority(a.key) - termPriority(b.key),
+    );
+  const visibleTerms = Math.max(7, facts.filter((r) => r.status === 'conflict').length);
   const flags = detail.flags;
-  const flagMessages = [
-    flags.stale
-      ? 'The tender listing changed since this reading. A fresh reading will replace it when the tender is analysed again.'
-      : null,
-    flags.ocr_incomplete
-      ? 'Some scanned pages could not be read. Facts on those pages are missing.'
-      : null,
-    flags.source_incomplete ? 'Some attachments could not be downloaded or read.' : null,
-    flags.model_incomplete
-      ? 'Items, places and special points could not be summarised. Labelled facts are still shown.'
-      : null,
-    flags.model_input_truncated
-      ? 'The documents were very long; only part of them was summarised.'
-      : null,
-  ].filter((m): m is string => m !== null);
-
   return (
     <ScrollView
       testID="detail-scroll"
-      contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: spacing.xxl }}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load()} />}
+      contentContainerStyle={{
+        width: '100%',
+        maxWidth: 760,
+        alignSelf: 'center',
+        padding: spacing.md,
+        gap: spacing.md,
+        paddingBottom: spacing.xxl,
+      }}
     >
+      {error ? (
+        <Banner
+          tone="danger"
+          message={error}
+          action={{ label: 'Retry', onPress: () => void load() }}
+        />
+      ) : null}
+      {!s.is_open ? (
+        <Banner
+          tone="info"
+          title="Bidding closed"
+          message="This tender is no longer accepting bids."
+        />
+      ) : null}
       <Card>
-        <AppText variant="caption" tone="secondary" selectable>
+        <AppText variant="label" tone="accent" selectable>
           {s.bid_number}
         </AppText>
         <AppText variant="title" accessibilityRole="header">
@@ -190,12 +296,20 @@ export default function TenderDetailScreen() {
             .filter(Boolean)
             .join('\n')}
         </AppText>
-        <AppText variant="callout">{`Closes ${formatIst(s.end_at)}`}</AppText>
+        <AppText variant="label">
+          {s.end_at
+            ? (s.is_open ? 'Closes ' : 'Closed ') + formatIst(s.end_at)
+            : 'Closing date not listed'}
+        </AppText>
         {emd ? <AppText variant="callout">{`EMD ${requirementText(emd)}`}</AppText> : null}
         <View
           style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' }}
         >
-          <StatusPill status={detail.read_status} />
+          {detail.read_status !== 'incomplete' &&
+          detail.read_status !== 'failed' &&
+          detail.read_status !== 'not_read' ? (
+            <StatusPill status={detail.read_status} />
+          ) : null}
           {detail.checked_at ? (
             <AppText
               variant="caption"
@@ -213,7 +327,7 @@ export default function TenderDetailScreen() {
         ) : null}
       </Card>
 
-      {!read ? (
+      {!read && !flags.stale && detail.read_status === 'not_read' ? (
         <Banner
           testID="not-read"
           tone="info"
@@ -221,113 +335,145 @@ export default function TenderDetailScreen() {
           message="Documents for this tender are read when it is part of an analysis. Listing details are shown meanwhile."
         />
       ) : null}
-      {flagMessages.map((m) => (
-        <Banner key={m} tone="caution" message={m} />
-      ))}
-      {detail.conflicts.map((c) => (
+      {flags.stale ? (
         <Banner
-          key={c.field}
           tone="caution"
-          title="Sources disagree"
-          message={`${c.field}: ${c.values.join(' vs ')}`}
+          title="Earlier bid version"
+          message="These details come from an older read. Use the current PDF to check the terms."
+          action={{
+            label: showEarlier ? 'Hide earlier details' : 'View earlier details',
+            onPress: () => setShowEarlier(!showEarlier),
+          }}
         />
-      ))}
-      {detail.warnings.length > 0 ? (
-        <Banner tone="caution" message={detail.warnings.join('\n')} />
       ) : null}
-
-      {items.length > 0 ? (
-        <Card>
-          <SectionTitle>Items and quantities</SectionTitle>
-          {items.map((item, i) => (
-            <Fact
-              key={`${item.name}-${i}`}
-              label={item.source === 'boq' ? 'From bill of quantities' : 'Item'}
-              value={`${item.name}${item.quantity !== null ? ` · ${item.quantity}${item.unit ? ` ${item.unit}` : ''}` : ''}`}
-              ids={item.evidence_ids}
-              evidence={evidence}
+      {!flags.stale || showEarlier ? (
+        <>
+          {detail.conflicts.map((c) => (
+            <Banner
+              key={c.field}
+              tone="caution"
+              title="Sources disagree"
+              message={`${c.field} differs. ${c.values.join(' vs ')}`}
             />
           ))}
-        </Card>
-      ) : null}
+          {detail.special.length > 0 ? (
+            <Card>
+              <SectionTitle>Check before bidding</SectionTitle>
+              {detail.special.map((sp, i) => (
+                <Fact
+                  key={`${i}-${sp.point}`}
+                  label={sp.severity === 'rejection_risk' ? 'Rejection risk' : 'Important'}
+                  value={sp.point}
+                  ids={sp.evidence_ids}
+                  evidence={evidence}
+                  conflict={sp.severity === 'rejection_risk'}
+                />
+              ))}
+            </Card>
+          ) : null}
 
-      {detail.places.length > 0 ? (
-        <Card>
-          <SectionTitle>Delivery places</SectionTitle>
-          {detail.places.map((p, i) => (
-            <Fact
-              key={`${p.city}-${i}`}
-              label="Place"
-              value={[p.city, p.state, p.pincode].filter(Boolean).join(', ')}
-              ids={p.evidence_ids}
-              evidence={evidence}
-            />
-          ))}
-        </Card>
-      ) : null}
+          {items.length > 0 ? (
+            <Card>
+              <SectionTitle>Items and quantities</SectionTitle>
+              {items.slice(0, rowsShown).map((item, i) => (
+                <Fact
+                  key={`${item.name}-${i}`}
+                  label={item.source === 'boq' ? 'From bill of quantities' : 'Item'}
+                  value={[
+                    item.name,
+                    item.quantity !== null
+                      ? item.quantity.toLocaleString('en-IN', { maximumFractionDigits: 6 }) +
+                        (item.unit ? ' ' + item.unit : '')
+                      : null,
+                    item.delivery_days != null
+                      ? 'Delivery in ' +
+                        item.delivery_days +
+                        (item.delivery_days === 1 ? ' day' : ' days')
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                  ids={item.evidence_ids}
+                  evidence={evidence}
+                />
+              ))}
+              {items.length > rowsShown ? (
+                <AppButton
+                  label="Show more items"
+                  kind="ghost"
+                  onPress={() => setRowsShown((n) => n + 20)}
+                />
+              ) : null}
+            </Card>
+          ) : null}
 
-      {detail.requirements.length > 0 ? (
-        <Card>
-          <SectionTitle>Eligibility and labelled requirements</SectionTitle>
-          {detail.requirements
-            .filter((r) => !HEADER_KEYS.has(r.key) || r.status !== 'absent')
-            .map((r) => (
-              <Fact
-                key={r.key}
-                label={r.label}
-                value={requirementText(r)}
-                ids={r.evidence_ids}
-                evidence={evidence}
-                conflict={r.status === 'conflict'}
-              />
-            ))}
-        </Card>
-      ) : null}
+          {detail.places.length > 0 ? (
+            <Card>
+              <SectionTitle>Delivery places</SectionTitle>
+              {detail.places.map((p, i) => (
+                <Fact
+                  key={`${p.city}-${i}`}
+                  label="Place"
+                  value={[p.city, p.state, p.pincode].filter(Boolean).join(', ')}
+                  ids={p.evidence_ids}
+                  evidence={evidence}
+                />
+              ))}
+            </Card>
+          ) : null}
 
-      {detail.special.length > 0 ? (
-        <Card>
-          <SectionTitle>Special and rejection-critical points</SectionTitle>
-          {detail.special.map((sp, i) => (
-            <Fact
-              key={`${i}-${sp.point}`}
-              label={sp.severity === 'rejection_risk' ? 'Rejection risk' : 'Important'}
-              value={sp.point}
-              ids={sp.evidence_ids}
-              evidence={evidence}
-              conflict={sp.severity === 'rejection_risk'}
-            />
-          ))}
-        </Card>
-      ) : null}
+          {facts.length > 0 ? (
+            <Card>
+              <SectionTitle>Eligibility and terms</SectionTitle>
+              {(moreTerms ? facts : facts.slice(0, visibleTerms)).map((r) => (
+                <Fact
+                  key={r.key}
+                  label={r.label}
+                  value={requirementText(r)}
+                  ids={r.evidence_ids}
+                  evidence={evidence}
+                  conflict={r.status === 'conflict'}
+                />
+              ))}
+              {facts.length > visibleTerms ? (
+                <AppButton
+                  kind="ghost"
+                  icon={moreTerms ? 'chevron-up' : 'chevron-down'}
+                  label={moreTerms ? 'Show key terms' : 'View all ' + facts.length + ' terms'}
+                  onPress={() => setMoreTerms(!moreTerms)}
+                />
+              ) : null}
+            </Card>
+          ) : null}
 
-      {detail.attachments.length > 0 ? (
-        <Card>
-          <SectionTitle>Documents</SectionTitle>
-          {detail.attachments.map((a) => (
-            <View key={a.file_id} style={{ gap: spacing.xxs }}>
-              <AppText variant="callout">
-                {a.file_name ?? (a.role === 'main' ? 'Main tender document' : 'Attachment')}
-              </AppText>
-              <AppText variant="caption" tone="secondary">
-                {[
-                  a.file_type?.toUpperCase(),
-                  a.page_count !== null ? `${a.page_count} pages` : null,
-                  a.ocr_page_count ? `${a.ocr_page_count} read by OCR` : null,
-                  a.ocr_failed_count ? `${a.ocr_failed_count} unreadable` : null,
-                  fileStatus(a.read_status, a.error_code),
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </AppText>
-              <AppButton
-                kind="ghost"
-                icon="open-outline"
-                label="Open original"
-                onPress={() => openUrl(a.original_url)}
-              />
-            </View>
-          ))}
-        </Card>
+          {detail.attachments.length > 0 ? (
+            <Card>
+              <SectionTitle>Documents</SectionTitle>
+              {detail.attachments.map((a) => (
+                <View key={a.file_id} style={{ gap: spacing.xxs }}>
+                  <AppText variant="callout">
+                    {a.file_name ?? (a.role === 'main' ? 'Main tender document' : 'Attachment')}
+                  </AppText>
+                  <AppText variant="caption" tone="secondary">
+                    {[
+                      a.file_type?.toUpperCase(),
+                      a.page_count !== null ? `${a.page_count} pages` : null,
+                      a.ocr_page_count ? `${a.ocr_page_count} read by OCR` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </AppText>
+                  <AppButton
+                    kind="ghost"
+                    icon="open-outline"
+                    label="Open original"
+                    onPress={() => openUrl(a.original_url)}
+                  />
+                </View>
+              ))}
+            </Card>
+          ) : null}
+        </>
       ) : null}
     </ScrollView>
   );

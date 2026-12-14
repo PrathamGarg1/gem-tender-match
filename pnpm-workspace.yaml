@@ -2,3 +2,9 @@ packages:
   - apps/*
   - packages/*
   - infra/cdk
+
+# Keep modern Expo and Jest glob consumers on patched releases. Older glob
+# consumers still use their legacy API and are isolated from these overrides.
+overrides:
+  'glob@>=10 <14.0.6': '14.0.6'
+  'minimatch@>=9 <11.0.8': '11.0.13'

@@ -54,8 +54,7 @@ class Worker:
         released = self.queue.reclaim(all_leased=True)
         if released:
             log.info("reclaimed leases after restart", extra={"count": released})
-        for job_id in self.jobs.pending_jobs():
-            self.jobs.refresh_job(job_id)
+        self.jobs.reconcile_pending_jobs()
 
     async def stop(self, timeout: float = 10.0) -> None:
         self._stopping.set()
@@ -110,6 +109,12 @@ class Worker:
 
     def maintenance(self) -> None:
         self.jobs.expire()
+        self.jobs.reconcile_pending_jobs()
+        if self.c.catalog is not None:
+            try:
+                self.c.catalog.refresh_if_due()
+            except Exception:
+                log.exception("daily catalog refresh could not start")
         self.queue.purge_finished(utcnow() - timedelta(days=7))
         notifications = self.c.notifications
         if notifications is not None:

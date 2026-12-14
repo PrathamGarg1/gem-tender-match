@@ -1,4 +1,12 @@
-# Monthly cost estimate
+# Cost controls and historical estimates
+
+The table below is an earlier planning snapshot. Its prices and monthly totals were not revalidated during this release review. The old ranking example covers three results. It cannot predict the current cost of comparing up to 50 summaries and returning up to five matches.
+
+Browsing and catalog refresh reuse the local embedding model without a Bedrock call. Production starts with 10 document checks and can expand to 30 in groups of 10. A local test can exercise all 50 at once. The number of strong matches sought and the input sizes have changed, so the old limits on bids do not guarantee the previous bill. Changed documents, repairs, timeouts and later rankings can add requests. Reusing the same model does not guarantee the same bill. A smaller `MAX_CANDIDATES_PER_JOB` bounds cold reads without reducing browse results. The same cap is available under `tuning/max-candidates-per-job` after deploying the matching named SSM permission. Smaller `BATCH_SIZE` values can stop early if enough strong results appear, but may require extra ranking requests.
+
+The server meters model responses, reserves room for parallel requests and uses a daily counter on the IST calendar. This is an application budget guard. Timed-out requests with unknown provider usage and costs outside this process require monitoring separately.
+
+## Historical assumptions
 
 All prices are USD on-demand list prices from the AWS Price List API (offers effective
 1 December 2026, retrieved 13 December 2026). Region is ap-south-1 (Mumbai) except Bedrock,
@@ -41,13 +49,12 @@ is free.
 ## Bedrock (us-east-1), usage based
 
 `openai.gpt-oss-120b-1:0` on-demand: $0.15 per million input tokens, $0.60 per million output
-tokens. Extraction results are cached per tender, so a tender is read once however many
-searches include it.
+tokens. The example assumes cached reads within the reuse window.
 
 | Unit                       | Tokens (input / output) |    USD |
 | -------------------------- | ----------------------- | -----: |
 | Typical tender extraction  | 6,000 / 600             | 0.0013 |
-| Largest tender extraction  | 25,000 / 2,048          | 0.0050 |
+| Larger example extraction  | 25,000 / 2,048          | 0.0050 |
 | One best-three ranking     | 12,000 / 1,500          | 0.0027 |
 | Smoke test on 12 Dec 2026  | 731 / 307               | 0.0003 |
 
@@ -55,11 +62,11 @@ searches include it.
 | ------------------------------------------------- | --------: | ----------: |
 | Light: 300 new tender reads and 20 rankings a day |      0.43 |         ~13 |
 | Busy: 2,000 new reads and 200 rankings a day      |      3.06 |         ~93 |
-| Hard ceiling from the daily token limits          |      4.20 |        ~128 |
+| Example at configured token limits          |      4.20 |        ~128 |
 
 The ceiling comes from `BEDROCK_DAILY_INPUT_TOKEN_LIMIT` (20 million) and
 `BEDROCK_DAILY_OUTPUT_TOKEN_LIMIT` (2 million); the worker stops calling Bedrock for the
-rest of the UTC day once either is reached.
+rest of the IST day once either is reached.
 
 ## Totals
 
@@ -67,7 +74,7 @@ rest of the UTC day once either is reached.
 | ------------------------------------ | ---- |
 | Light use                            | ~75  |
 | Busy use                             | ~155 |
-| Worst case at the Bedrock token cap  | ~190 |
+| Historical token-limit example  | ~190 |
 
 A development environment deployed alongside costs another ≈ $60 a month in fixed charges,
 almost all of it the load balancer, the public IPv4 addresses and the instance. Its stacks do

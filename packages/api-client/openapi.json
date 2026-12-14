@@ -74,6 +74,28 @@
             "title": "In Current Batch",
             "type": "boolean"
           },
+          "is_open": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Open"
+          },
+          "listing_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Listing Revision"
+          },
           "search_position": {
             "title": "Search Position",
             "type": "integer"
@@ -100,6 +122,17 @@
       "AnalysisJob": {
         "additionalProperties": false,
         "properties": {
+          "accepts_search_intent": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accepts Search Intent"
+          },
           "batch_end": {
             "title": "Batch End",
             "type": "integer"
@@ -211,6 +244,7 @@
       },
       "BestThreeResponse": {
         "additionalProperties": false,
+        "description": "Legacy contract retained for generated clients released before five recommendations.",
         "properties": {
           "best_three": {
             "items": {
@@ -228,6 +262,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "More Candidates Available"
           },
           "next_batch_end": {
@@ -239,6 +274,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Next Batch End"
           },
           "next_batch_start": {
@@ -250,6 +286,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Next Batch Start"
           },
           "processed_candidates": {
@@ -265,6 +302,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Retry After Seconds"
           },
           "status": {
@@ -460,6 +498,19 @@
                 "type": "null"
               }
             ]
+          },
+          "daily_refresh_hour_ist": {
+            "anyOf": [
+              {
+                "maximum": 23.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Refresh Hour Ist"
           },
           "index_version": {
             "anyOf": [
@@ -908,6 +959,100 @@
         "title": "RankedClaim",
         "type": "object"
       },
+      "RankingResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "best_three": {
+            "deprecated": true,
+            "items": {
+              "$ref": "#/components/schemas/Recommendation"
+            },
+            "maxItems": 3,
+            "title": "Best Three",
+            "type": "array"
+          },
+          "more_candidates_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "More Candidates Available"
+          },
+          "next_batch_end": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Batch End"
+          },
+          "next_batch_start": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Batch Start"
+          },
+          "processed_candidates": {
+            "title": "Processed Candidates",
+            "type": "integer"
+          },
+          "ranking_method": {
+            "default": "ai",
+            "enum": [
+              "ai",
+              "rules"
+            ],
+            "title": "Ranking Method",
+            "type": "string"
+          },
+          "recommendations": {
+            "items": {
+              "$ref": "#/components/schemas/Recommendation"
+            },
+            "maxItems": 5,
+            "title": "Recommendations",
+            "type": "array"
+          },
+          "retry_after_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry After Seconds"
+          },
+          "status": {
+            "enum": [
+              "complete",
+              "expanding"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "processed_candidates",
+          "recommendations"
+        ],
+        "title": "RankingResponse",
+        "type": "object"
+      },
       "RebuildRequest": {
         "additionalProperties": false,
         "properties": {
@@ -1290,6 +1435,18 @@
             ],
             "title": "Mse"
           },
+          "search_intent": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search Intent"
+          },
           "service_states": {
             "items": {
               "maxLength": 60,
@@ -1621,6 +1778,18 @@
       "TenderItem": {
         "additionalProperties": false,
         "properties": {
+          "delivery_days": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Days"
+          },
           "evidence_ids": {
             "items": {
               "type": "string"
@@ -2951,7 +3120,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BestThreeResponse"
+                  "$ref": "#/components/schemas/RankingResponse"
                 }
               }
             },

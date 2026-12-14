@@ -58,9 +58,7 @@ describe('seller preferences', () => {
     api.job.mockResolvedValue(jobState('processing', 10, 2));
     const router = await renderRouter('./app', { initialUrl: '/preferences?q=RO%20plant' });
 
-    expect(
-      await screen.findByText(/sent once, over an encrypted connection, to Amazon Bedrock/),
-    ).toBeTruthy();
+    expect(await screen.findByText(/search and your answers to Amazon Bedrock/)).toBeTruthy();
     expect(screen.queryByLabelText('Maharashtra')).toBeNull();
     await fireEvent.press(screen.getByLabelText('Show all states and union territories'));
     await fireEvent.press(screen.getByLabelText('Maharashtra'));
@@ -142,7 +140,7 @@ describe('seller preferences', () => {
 });
 
 describe('analysis progress and adaptive expansion', () => {
-  it('polls, ranks once per ready batch with local preferences, expands and shows the best three', async () => {
+  it('polls, ranks once per ready batch with local preferences, expands and shows the partial shortlist', async () => {
     const api = installApi();
     await storeJob();
     notificationState().permission = 'granted';
@@ -171,10 +169,8 @@ describe('analysis progress and adaptive expansion', () => {
       );
 
     await renderRouter('./app', { initialUrl: `/analysis/${JOB_ID}` });
-    expect(await screen.findByTestId('progress-title')).toHaveTextContent(
-      'Reading tenders 1-10 of up to 30',
-    );
-    expect(screen.getByLabelText('3 of 10 tenders read')).toBeTruthy();
+    expect(await screen.findByTestId('progress-title')).toHaveTextContent('Checking bid documents');
+    expect(screen.getByLabelText('3 of 10 tenders checked')).toBeTruthy();
     expect(screen.getAllByLabelText('Status: OCR on scanned pages').length).toBeGreaterThan(0);
 
     await advance(2000);
@@ -188,19 +184,17 @@ describe('analysis progress and adaptive expansion', () => {
     expect(api.registerNotification.mock.calls[0]![0]).toBe(JOB_ID);
 
     await advance(2000);
-    expect(await screen.findByTestId('progress-title')).toHaveTextContent(
-      'Reading tenders 11-20 of up to 30',
-    );
+    expect(await screen.findByTestId('progress-title')).toHaveTextContent('Checking bid documents');
     await advance(2000);
     await waitFor(() => expect(api.rank).toHaveBeenCalledTimes(2));
 
-    expect(await screen.findByText('Your best three')).toBeTruthy();
+    expect(await screen.findByText('Your best matches')).toBeTruthy();
     expect(screen.getByText('Requires 50 lakh turnover; you have 10.')).toBeTruthy();
     expect(screen.getByText('MSE relaxation is partial.')).toBeTruthy();
-    expect(screen.getByText('Some scanned pages could not be read.')).toBeTruthy();
+    expect(screen.queryByText('Some scanned pages could not be read.')).toBeNull();
     expect(screen.getAllByText('₹50,000').length).toBe(3);
     expect(screen.getAllByText('Full relaxation').length).toBe(3);
-    expect(screen.getByTestId('complete-note')).toHaveTextContent(/we never suggest a bid price/);
+    expect(screen.getByTestId('complete-note')).toHaveTextContent(/we never suggest a bid price/i);
     expect(screen.queryByText(/quote|bid price of/i)).toBeNull();
 
     const calls = api.job.mock.calls.length;
@@ -239,7 +233,7 @@ describe('analysis progress and adaptive expansion', () => {
     expect(await screen.findByTestId('analysis-offline')).toBeTruthy();
     await advance(4000);
     await waitFor(() => expect(screen.queryByTestId('analysis-offline')).toBeNull());
-    expect(screen.getByLabelText('5 of 10 tenders read')).toBeTruthy();
+    expect(screen.getByLabelText('5 of 10 tenders checked')).toBeTruthy();
   });
 
   it('explains a lost job token without calling the API', async () => {
@@ -272,7 +266,7 @@ describe('analysis progress and adaptive expansion', () => {
       /Ranking is temporarily unavailable/,
     );
     await fireEvent.press(screen.getByLabelText('Try again'));
-    expect(await screen.findByText('Your best three')).toBeTruthy();
+    expect(await screen.findByText('Your best matches')).toBeTruthy();
     expect(api.rank).toHaveBeenCalledTimes(2);
   });
 });

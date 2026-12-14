@@ -4,7 +4,7 @@ import {
   ApiClientError,
   type AnalysisJob,
   type Api,
-  type BestThreeResponse,
+  type RankingResponse,
   type Recommendation,
   type SearchCandidate,
   type TenderSummary,
@@ -158,13 +158,12 @@ export function recommendation(n: number, overrides: Partial<Recommendation> = {
   };
 }
 
-export function best(
-  status: BestThreeResponse['status'],
-  recs: Recommendation[],
-): BestThreeResponse {
+export function best(status: RankingResponse['status'], recs: Recommendation[]): RankingResponse {
   return {
     status,
-    best_three: recs,
+    recommendations: recs,
+    ranking_method: 'ai',
+    best_three: recs.slice(0, 3),
     processed_candidates: status === 'complete' ? 20 : 10,
     more_candidates_available: status === 'complete' ? true : null,
     next_batch_start: status === 'expanding' ? 11 : null,

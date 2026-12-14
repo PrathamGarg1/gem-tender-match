@@ -1,7 +1,7 @@
-import { useCallback } from 'react';
-import { ScrollView, View } from 'react-native';
+import { useCallback, useState } from 'react';
+import { FlatList, View, Pressable, ActivityIndicator } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { READ_STATUS_LABELS, TERMINAL_READ_STATUSES } from '@onbusiness/shared-types';
+import { TERMINAL_READ_STATUSES } from '@onbusiness/shared-types';
 import { useAnalysis } from '../../src/analysis';
 import { useApi } from '../../src/api';
 import { RecommendationCard } from '../../src/components/RecommendationCard';
@@ -15,18 +15,34 @@ import {
   SectionTitle,
   Skeleton,
 } from '../../src/components/ui';
-import { tenderHref } from '../../src/format';
+import { decodeBid, tenderHref } from '../../src/format';
 import { useTheme } from '../../src/theme';
 
 export default function AnalysisScreen() {
   const api = useApi();
   const router = useRouter();
-  const { spacing } = useTheme();
+  const { spacing, colors } = useTheme();
+  const [expanded, setExpanded] = useState(false);
   const params = useLocalSearchParams<{ jobId: string }>();
-  const jobId = decodeURIComponent(params.jobId ?? '');
+  const jobId = decodeBid(params.jobId);
   const state = useAnalysis(api, jobId);
   const openTender = useCallback((bid: string) => router.push(tenderHref(bid)), [router]);
   const { job, best, phase } = state;
+
+  if (phase === 'preferences') {
+    return (
+      <View style={{ padding: spacing.md, gap: spacing.md }}>
+        <AppText variant="headline">{state.query}</AppText>
+        <AppText>Review your optional answers before comparing tenders.</AppText>
+        <AppButton
+          label="Finish preferences"
+          onPress={() =>
+            router.replace({ pathname: '/preferences', params: { q: state.query ?? '' } })
+          }
+        />
+      </View>
+    );
+  }
 
   if (phase === 'token_missing') {
     return (
@@ -63,28 +79,59 @@ export default function AnalysisScreen() {
     );
   }
 
-  const batch = job ? job.candidates.filter((c) => c.in_current_batch) : [];
-  const batchSize = job ? Math.max(1, job.batch_end - job.batch_start + 1) : 1;
-  const doneInBatch = batch.filter((c) => TERMINAL_READ_STATUSES.has(c.state)).length;
+  const batch = job?.candidates.filter((c) => c.in_current_batch && c.is_open !== false) ?? [];
+  const total = batch.length;
+  const done = batch.filter((c) => TERMINAL_READ_STATUSES.has(c.state)).length;
+  const recs = best?.recommendations ?? best?.best_three ?? [];
+  const rulesOnly = best?.ranking_method === 'rules';
   const working = phase === 'processing' || phase === 'ranking' || phase === 'loading';
-  const recs = best?.best_three ?? [];
+  const checked =
+    job?.candidates.filter((c) => c.state !== 'not_read' && c.is_open !== false) ?? [];
+  const title = phase === 'ranking' ? 'Comparing your preferences' : 'Checking bid documents';
+  const current = batch
+    .filter((c) => !TERMINAL_READ_STATUSES.has(c.state) && c.state !== 'queued')
+    .slice(0, 3);
 
-  return (
-    <ScrollView
-      testID="analysis-scroll"
-      contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: spacing.xxl }}
-    >
+  const header = (
+    <View style={{ gap: spacing.md }}>
       {state.query ? (
-        <AppText variant="title" accessibilityRole="header">
-          {`Best matches for "${state.query}"`}
-        </AppText>
+        <View style={{ gap: spacing.xs }}>
+          <AppText variant="display" accessibilityRole="header">
+            {state.query}
+          </AppText>
+          <AppText variant="callout" tone="secondary">
+            {phase === 'complete'
+              ? recs.length + ' shortlisted from ' + best?.processed_candidates + ' tenders'
+              : 'Personalised tender analysis'}
+          </AppText>
+        </View>
       ) : null}
-      {state.offline ? (
+      {state.offline && phase === 'complete' ? (
+        <Banner
+          tone="info"
+          title="Saved matches"
+          message="We could not verify the current bid status. Check again before bidding."
+          action={{ label: 'Check again', onPress: state.retry }}
+        />
+      ) : null}
+      {state.shortlistChanged ? (
+        <Banner
+          tone="info"
+          title="Your shortlist has changed"
+          message="We removed bids that closed or changed since your analysis."
+          action={{
+            label: 'Search again',
+            onPress: () =>
+              router.replace({ pathname: '/results', params: { q: state.query ?? '' } }),
+          }}
+        />
+      ) : null}
+      {state.offline && phase !== 'complete' ? (
         <Banner
           testID="analysis-offline"
           tone="caution"
           title="Waiting for connection"
-          message="Your analysis keeps running on our server. We will refresh when you are back online."
+          message="Document checks continue on the server. We will reconnect automatically."
         />
       ) : null}
       {state.error && phase === 'error' ? (
@@ -95,93 +142,134 @@ export default function AnalysisScreen() {
           action={state.error.retryable ? { label: 'Try again', onPress: state.retry } : undefined}
         />
       ) : null}
-
       {working && job ? (
-        <Card>
-          <AppText variant="headline" testID="progress-title">
-            {phase === 'ranking'
-              ? 'Ranking tenders for you'
-              : `Reading tenders ${job.batch_start}-${job.batch_end} of up to ${job.max_candidates}`}
-          </AppText>
+        <Card style={{ gap: spacing.md }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+            <ActivityIndicator color={colors.primary} />
+            <AppText
+              variant="headline"
+              style={{ flex: 1 }}
+              testID="progress-title"
+              accessibilityLiveRegion="polite"
+            >
+              {title}
+            </AppText>
+            <AppText variant="label" tone="accent">
+              {done + ' / ' + total}
+            </AppText>
+          </View>
           <ProgressBar
-            value={doneInBatch / batchSize}
-            label={`${doneInBatch} of ${batchSize} tenders read`}
+            value={total ? done / total : 0}
+            label={done + ' of ' + total + ' tenders checked'}
           />
-          <AppText variant="caption" tone="secondary">
-            {`${doneInBatch} of ${batchSize} read. You can leave this screen; the analysis continues.`}
+          <AppText variant="callout" tone="secondary">
+            {phase === 'ranking'
+              ? 'Selecting up to five matches for your business.'
+              : 'You can leave this screen. Reopen your analysis from the home page.'}
           </AppText>
-          {batch
-            .filter((c) => !TERMINAL_READ_STATUSES.has(c.state))
-            .slice(0, 6)
-            .map((c) => (
-              <View
-                key={c.bid_number}
-                style={{ gap: spacing.xxs }}
-                accessibilityLabel={`${c.title}: ${READ_STATUS_LABELS[c.state]}`}
-              >
-                <AppText variant="callout" numberOfLines={1}>
-                  {c.title}
-                </AppText>
-                <StatusPill status={c.state} />
-              </View>
-            ))}
+          {current.map((c) => (
+            <View key={c.bid_number} style={{ gap: spacing.xs }}>
+              <AppText variant="callout" numberOfLines={1}>
+                {c.title}
+              </AppText>
+              <StatusPill status={c.state} />
+            </View>
+          ))}
         </Card>
       ) : null}
       {phase === 'loading' && !job ? <Skeleton lines={5} testID="analysis-skeleton" /> : null}
-
-      {best && best.status === 'expanding' ? (
+      {best?.status === 'expanding' ? (
         <Banner
           testID="expanding"
           tone="info"
           title="Looking further"
-          message={`Fewer than three strong matches so far. Reading candidates ${best.next_batch_start ?? ''}-${best.next_batch_end ?? ''} next.`}
+          message={
+            'Reading candidates ' + best.next_batch_start + '-' + best.next_batch_end + ' next.'
+          }
         />
       ) : null}
-
-      {phase === 'complete' && recs.length === 0 ? (
+      {phase === 'complete' && !state.shortlistChanged && !recs.length ? (
         <Banner
           testID="no-matches"
           tone="info"
           title="No suitable tenders found"
-          message={`We read ${best?.processed_candidates ?? 0} tenders and none passed your requirements. Try different preferences or a broader search.`}
+          message="Try a broader search or review your limits."
+          action={{ label: 'Back to search', onPress: () => router.replace('/') }}
         />
       ) : null}
-      {recs.length > 0 ? (
-        <SectionTitle>{phase === 'complete' ? 'Your best three' : 'Best so far'}</SectionTitle>
+      {recs.length ? (
+        <SectionTitle>
+          {phase === 'complete'
+            ? rulesOnly
+              ? 'Matches by search relevance'
+              : 'Your best matches'
+            : 'Best so far'}
+        </SectionTitle>
       ) : null}
-      {recs.map((rec, i) => (
-        <RecommendationCard key={rec.bid_number} rec={rec} rank={i + 1} onOpen={openTender} />
-      ))}
-      {phase === 'complete' ? (
-        <AppText variant="caption" tone="secondary" testID="complete-note">
-          {`Ranked from ${best?.processed_candidates ?? 0} tenders read in full.${best?.more_candidates_available ? ' More matches exist in the search results.' : ''} Scores reflect fit only; we never suggest a bid price.`}
+      {rulesOnly && recs.length ? (
+        <AppText testID="ranking-method" variant="callout" tone="secondary">
+          AI ranking is unavailable. We applied your eligibility limits to the available facts and
+          kept the search order.
         </AppText>
       ) : null}
-
-      {job ? (
-        <View style={{ gap: spacing.sm }}>
-          <SectionTitle>All analysed tenders</SectionTitle>
-          {job.candidates
-            .filter((c) => c.state !== 'not_read')
-            .map((c) => (
-              <Card key={c.bid_number}>
-                <AppText variant="callout" numberOfLines={2}>
-                  {c.title}
-                </AppText>
-                <View
-                  style={{
-                    flexDirection: 'row',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                  }}
-                >
-                  <StatusPill status={c.state} />
-                  <AppButton kind="ghost" label="Detail" onPress={() => openTender(c.bid_number)} />
-                </View>
-              </Card>
-            ))}
-        </View>
+      {recs.map((rec, i) => (
+        <RecommendationCard
+          key={rec.bid_number}
+          rec={rec}
+          rank={i + 1}
+          rulesOnly={rulesOnly}
+          onOpen={openTender}
+        />
+      ))}
+      {phase === 'complete' && recs.length ? (
+        <AppText variant="caption" tone="secondary" testID="complete-note">
+          Verify eligibility in the original documents before bidding. We never suggest a bid price.
+        </AppText>
       ) : null}
-    </ScrollView>
+      {checked.length ? (
+        <AppButton
+          kind="secondary"
+          icon={expanded ? 'chevron-up' : 'chevron-down'}
+          label={expanded ? 'Hide all tenders' : 'View all ' + checked.length + ' tenders'}
+          onPress={() => setExpanded(!expanded)}
+        />
+      ) : null}
+    </View>
+  );
+  return (
+    <FlatList
+      testID="analysis-scroll"
+      contentContainerStyle={{
+        padding: spacing.md,
+        gap: 12,
+        paddingBottom: spacing.xxl,
+        width: '100%',
+        maxWidth: 760,
+        alignSelf: 'center',
+      }}
+      data={expanded ? checked : []}
+      keyExtractor={(item) => item.bid_number}
+      ListHeaderComponent={header}
+      renderItem={({ item }) => (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={'Open ' + item.title}
+          onPress={() => openTender(item.bid_number)}
+          style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
+        >
+          <Card>
+            <AppText variant="caption" tone="accent">
+              {item.bid_number}
+            </AppText>
+            <AppText variant="headline" numberOfLines={2}>
+              {item.title}
+            </AppText>
+            {item.state !== 'incomplete' && item.state !== 'failed' ? (
+              <StatusPill status={item.state} />
+            ) : null}
+          </Card>
+        </Pressable>
+      )}
+    />
   );
 }

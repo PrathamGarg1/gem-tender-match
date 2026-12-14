@@ -184,3 +184,74 @@ async def test_lease_mechanics(container: Any) -> None:
     queue.reclaim(all_leased=True)
     with container.db.read() as conn:
         assert conn.execute("SELECT status FROM work_leases WHERE kind = 'catalog'").fetchone()[0] == "leased"
+
+
+async def test_recovery_skips_closed_and_expired_jobs_without_work_or_model_calls(container: Any) -> None:
+    job_id = str(uuid.uuid4())
+    bids = [insert_tender(container, n) for n in (1, 2)]
+    with container.db.write() as conn:
+        conn.execute(
+            "INSERT INTO analysis_jobs (job_id, job_token_digest, status, current_batch_start, current_batch_end, "
+            "next_candidate_index, total_candidates, created_at, expires_at) "
+            "VALUES (?, 'x', 'processing', 1, 2, 3, 2, ?, '2099-01-01T00:00:00Z')",
+            (job_id, iso(utcnow())),
+        )
+        conn.executemany(
+            "INSERT INTO analysis_job_candidates (job_id, bid_number, search_position, hybrid_score, state) "
+            "VALUES (?, ?, ?, 0.9, 'not_read')",
+            [(job_id, bid, i) for i, bid in enumerate(bids, 1)],
+        )
+        conn.execute("UPDATE tenders SET is_open=0 WHERE bid_number=?", (bids[0],))
+        conn.execute("UPDATE tenders SET end_at='2020-01-01T00:00:00Z' WHERE bid_number=?", (bids[1],))
+    container.worker.recover()
+    await container.worker.drain()
+    job = container.jobs.snapshot(job_id)
+    assert job.status == "batch_ready" and job.ready_count == job.processed_count == 0
+    assert all(not c.is_open for c in job.candidates)
+    assert not container.model.calls
+    with container.db.read() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM work_leases WHERE kind='tender_read'").fetchone()[0] == 0
+
+
+async def test_recover_unqueued_job_and_new_listing_revision(container: Any, gem_state: FakeGemState) -> None:
+    """A crash after committing the job and before enqueue must not strand it."""
+    bid = insert_tender(container, 1)
+    publish_tender_pdf(gem_state, 1)
+    job_id = str(uuid.uuid4())
+    with container.db.write() as conn:
+        conn.execute(
+            "INSERT INTO analysis_jobs (job_id, job_token_digest, status, current_batch_start, current_batch_end, "
+            "next_candidate_index, total_candidates, created_at, expires_at) "
+            "VALUES (?, 'x', 'processing', 1, 1, 2, 1, ?, '2099-01-01T00:00:00Z')",
+            (job_id, iso(utcnow())),
+        )
+        conn.execute(
+            "INSERT INTO analysis_job_candidates (job_id, bid_number, search_position, hybrid_score, state) "
+            "VALUES (?, ?, 1, 0.9, 'not_read')",
+            (job_id, bid),
+        )
+    worker = container.worker
+    worker.recover()
+    await worker.drain()
+    assert container.jobs.snapshot(job_id).ready_count == 1
+    with container.db.write() as conn:
+        conn.execute("UPDATE analysis_jobs SET status='processing' WHERE job_id=?", (job_id,))
+        conn.execute("UPDATE tenders SET listing_revision='new' WHERE bid_number=?", (bid,))
+    assert container.jobs.snapshot(job_id).ready_count == 0
+    worker.maintenance()
+    await worker.drain()
+    assert container.jobs.snapshot(job_id).ready_count == 1
+    # The listing changed, but this test republishes the exact same document.
+    # Refresh the revision and references without paying for extraction twice.
+    with container.db.read() as conn:
+        assert (
+            conn.execute("SELECT listing_revision FROM tender_reads WHERE bid_number=?", (bid,)).fetchone()[0]
+            == "new"
+        )
+        assert (
+            conn.execute(
+                "SELECT COUNT(DISTINCT listing_revision) FROM tender_files WHERE bid_number=?", (bid,)
+            ).fetchone()[0]
+            == 2
+        )
+    assert len(container.model.calls) == 1

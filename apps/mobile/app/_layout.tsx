@@ -20,15 +20,13 @@ function RootStack() {
           headerBackButtonDisplayMode: 'minimal',
         }}
       >
-        <Stack.Screen name="index" options={{ title: 'OnBusiness Tenders' }} />
+        <Stack.Screen name="index" options={{ title: 'OnBusiness Tenders', headerShown: false }} />
         <Stack.Screen name="results" options={{ title: 'Matching tenders' }} />
         <Stack.Screen
           name="preferences"
           options={{
             title: 'Your preferences',
-            presentation: 'formSheet',
-            sheetAllowedDetents: [0.9],
-            sheetGrabberVisible: true,
+            presentation: 'modal',
           }}
         />
         <Stack.Screen name="analysis/[jobId]" options={{ title: 'Best matches' }} />

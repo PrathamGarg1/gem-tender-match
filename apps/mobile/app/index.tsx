@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { FlatList, Pressable, RefreshControl, TextInput, View } from 'react-native';
+import {
+  AppState,
+  FlatList,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  TextInput,
+  View,
+} from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { StatusBar } from 'expo-status-bar';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { ApiClientError, type TenderSummary } from '@onbusiness/api-client';
 import { friendlyError } from '@onbusiness/shared-types';
@@ -12,48 +22,107 @@ import { relativeCatalogTime, tenderHref } from '../src/format';
 import { latestJob, loadRecentSearches, type StoredJob } from '../src/storage';
 import { useTheme } from '../src/theme';
 
+type Order = 'closing_soon' | 'newest';
+const EXAMPLES = ['RO plant', 'Solar lights', 'CCTV', 'UPS'];
+
 export default function Home() {
   const api = useApi();
   const router = useRouter();
-  const { colors, spacing, radius, type, minTouch } = useTheme();
+  const { colors, spacing, radius, type } = useTheme();
   const [query, setQuery] = useState('');
   const [recent, setRecent] = useState<string[]>([]);
   const [resumable, setResumable] = useState<StoredJob | null>(null);
+  const [order, setOrder] = useState<Order>('closing_soon');
   const [items, setItems] = useState<TenderSummary[]>([]);
-  const [cursor, setCursor] = useState<string | null>(null);
   const [refreshedAt, setRefreshedAt] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
+  const [phase, setPhase] = useState<'loading' | 'refresh' | 'more' | 'idle'>('loading');
   const [error, setError] = useState<string | null>(null);
+  const cursor = useRef<string | null>(null);
+  const version = useRef<number | null>(null);
+  const request = useRef(0);
+  const pending = useRef(false);
+  const [focused, setFocused] = useState(false);
 
   const load = useCallback(
-    async (reset: boolean) => {
+    async (mode: 'loading' | 'refresh' | 'more') => {
+      const more = mode === 'more';
+      if (more && (!cursor.current || pending.current)) return;
+      const identity = ++request.current;
+      pending.current = true;
       setError(null);
+      setPhase(mode);
+      if (mode === 'loading') {
+        setItems([]);
+        setRefreshedAt(null);
+        cursor.current = null;
+      }
+      const params = { limit: 30, sort: order };
       try {
-        const page = await api.feed({ cursor: reset ? null : cursor, limit: 30 });
-        setItems((prev) => (reset ? page.items : [...prev, ...page.items]));
-        setCursor(page.next_cursor);
+        let page = await api.feed({ ...params, cursor: more ? cursor.current : null });
+        if (identity !== request.current) return;
+        // Never mix pages from different catalog versions after an admin refresh.
+        const append = more && version.current === page.catalog_version;
+        if (more && !append) page = await api.feed({ ...params, cursor: null });
+        if (identity !== request.current) return;
+        setItems((prev) =>
+          Array.from(
+            new Map(
+              [...(append ? prev : []), ...page.items].map((t) => [t.bid_number, t]),
+            ).values(),
+          ),
+        );
+        version.current = page.catalog_version;
+        cursor.current = page.next_cursor;
         setRefreshedAt(page.last_refreshed_at);
       } catch (e) {
-        setError(friendlyError(e instanceof ApiClientError ? e.code : undefined));
+        if (identity === request.current)
+          setError(friendlyError(e instanceof ApiClientError ? e.code : undefined));
       } finally {
-        setLoading(false);
-        setLoadingMore(false);
+        if (identity === request.current) {
+          pending.current = false;
+          setPhase('idle');
+        }
       }
     },
-    [api, cursor],
+    [api, order],
   );
 
-  const loadFirst = useRef(load);
   useEffect(() => {
-    void loadFirst.current(true);
-  }, []);
+    void load('loading');
+    return () => {
+      request.current++;
+    };
+  }, [load]);
 
   useFocusEffect(
     useCallback(() => {
-      void loadRecentSearches().then(setRecent);
-      void latestJob().then(setResumable);
-    }, []),
+      let current = true;
+      setFocused(true);
+      const refreshDevice = () => {
+        void loadRecentSearches()
+          .then((r) => {
+            if (current) setRecent(r);
+          })
+          .catch(() => undefined);
+        void latestJob()
+          .then((job) => {
+            if (current) setResumable(job);
+          })
+          .catch(() => undefined);
+      };
+      refreshDevice();
+      const sub = AppState.addEventListener('change', (state) => {
+        if (state === 'active') {
+          refreshDevice();
+          void load('refresh');
+        }
+      });
+      return () => {
+        current = false;
+        setFocused(false);
+        sub.remove();
+      };
+    }, [load]),
   );
 
   const submit = (text: string) => {
@@ -61,171 +130,313 @@ export default function Home() {
     if (q.length < 2) return;
     router.push({ pathname: '/results', params: { q } });
   };
-
   const openTender = useCallback((bid: string) => router.push(tenderHref(bid)), [router]);
-
+  const enabled = query.trim().length >= 2;
   const header = (
-    <View style={{ padding: spacing.md, gap: spacing.md }}>
-      <View style={{ gap: spacing.sm }}>
-        <AppText variant="title" accessibilityRole="header" nativeID="search-label">
-          What do you sell?
-        </AppText>
+    <>
+      <View style={{ backgroundColor: colors.brand }}>
+        <View
+          style={{
+            width: '100%',
+            maxWidth: 840,
+            alignSelf: 'center',
+            paddingHorizontal: spacing.md,
+            paddingTop: spacing.sm,
+            paddingBottom: spacing.md,
+            gap: spacing.sm,
+          }}
+        >
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: spacing.sm,
+              marginBottom: spacing.sm,
+            }}
+          >
+            <Ionicons
+              name="layers"
+              size={27}
+              color={colors.onBrand}
+              importantForAccessibility="no"
+            />
+            <AppText
+              variant="headline"
+              style={{ fontWeight: '700', color: colors.onBrand, flex: 1 }}
+            >
+              OnBusiness
+            </AppText>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Settings and privacy"
+              onPress={() => router.push('/settings')}
+              style={({ pressed }) => ({
+                minWidth: 48,
+                minHeight: 48,
+                alignItems: 'center',
+                justifyContent: 'center',
+                borderRadius: radius.lg,
+                backgroundColor: pressed ? colors.brandTint : 'transparent',
+              })}
+            >
+              <Ionicons name="settings-outline" size={23} color={colors.onBrand} />
+            </Pressable>
+          </View>
+          <AppText
+            accessibilityRole="header"
+            variant="display"
+            style={{ color: colors.onBrand, letterSpacing: -0.6 }}
+          >
+            Find GeM tenders
+          </AppText>
+          <AppText variant="callout" style={{ color: colors.onBrandMuted }}>
+            Search by product or service, then check your fit.
+          </AppText>
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              backgroundColor: colors.surface,
+              borderRadius: radius.lg,
+              padding: 6,
+              paddingLeft: spacing.md,
+              marginTop: spacing.sm,
+            }}
+          >
+            <Ionicons
+              name="search"
+              size={21}
+              color={colors.textSecondary}
+              importantForAccessibility="no"
+            />
+            <TextInput
+              testID="search-input"
+              accessibilityLabel="What do you sell?"
+              placeholder="What do you supply?"
+              placeholderTextColor={colors.textSecondary}
+              value={query}
+              onChangeText={setQuery}
+              onSubmitEditing={() => submit(query)}
+              returnKeyType="search"
+              autoCapitalize="none"
+              autoCorrect={false}
+              maxLength={200}
+              style={{
+                flex: 1,
+                minWidth: 0,
+                minHeight: 48,
+                paddingHorizontal: spacing.sm,
+                color: colors.textPrimary,
+                fontSize: type.body.fontSize,
+              }}
+            />
+            <Pressable
+              testID="search-submit"
+              accessibilityRole="button"
+              accessibilityLabel="Search tenders"
+              accessibilityState={{ disabled: !enabled }}
+              onPress={() => submit(query)}
+              disabled={!enabled}
+              style={({ pressed }) => ({
+                width: 48,
+                height: 48,
+                alignItems: 'center',
+                justifyContent: 'center',
+                borderRadius: radius.md,
+                backgroundColor: enabled
+                  ? pressed
+                    ? colors.primaryPressed
+                    : colors.primary
+                  : colors.primarySubtle,
+              })}
+            >
+              <Ionicons
+                name="arrow-forward"
+                color={enabled ? colors.onPrimary : colors.onPrimarySubtle}
+                size={23}
+              />
+            </Pressable>
+          </View>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ alignItems: 'center', gap: spacing.sm }}
+          >
+            <AppText variant="caption" style={{ color: colors.onBrandMuted }}>
+              {recent.length ? 'Recent' : 'Try'}
+            </AppText>
+            {(recent.length ? recent : EXAMPLES).map((value) => (
+              <Pressable
+                key={value}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  recent.length ? 'Search again for ' + value : 'Search for ' + value
+                }
+                onPress={() => submit(value)}
+                style={({ pressed }) => ({
+                  minHeight: 48,
+                  justifyContent: 'center',
+                  opacity: pressed ? 0.7 : 1,
+                })}
+              >
+                <View
+                  style={{
+                    paddingVertical: 7,
+                    paddingHorizontal: 12,
+                    borderRadius: radius.pill,
+                    backgroundColor: colors.brandTint,
+                    maxWidth: 230,
+                  }}
+                >
+                  <AppText
+                    variant="caption"
+                    style={{ color: colors.onBrand, fontWeight: '500' }}
+                    numberOfLines={1}
+                  >
+                    {value}
+                  </AppText>
+                </View>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </View>
+      </View>
+      <View style={{ padding: spacing.md, gap: 12 }}>
+        <OfflineBanner />
+        {resumable ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              resumable.awaitingPreferences ? 'Finish preferences' : 'Open analysis'
+            }
+            testID="resume-banner"
+            onPress={() =>
+              router.push(
+                resumable.awaitingPreferences
+                  ? { pathname: '/preferences', params: { q: resumable.query } }
+                  : '/analysis/' + encodeURIComponent(resumable.jobId),
+              )
+            }
+            style={({ pressed }) => ({
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 12,
+              padding: spacing.md,
+              borderRadius: radius.md,
+              backgroundColor: pressed ? colors.surfaceSunken : colors.primarySubtle,
+            })}
+          >
+            <Ionicons name="sparkles-outline" size={20} color={colors.onPrimarySubtle} />
+            <View style={{ flex: 1, gap: 2 }}>
+              <AppText variant="caption" tone="secondary">
+                {resumable.awaitingPreferences ? 'Finish your preferences' : 'Recent analysis'}
+              </AppText>
+              <AppText variant="headline" numberOfLines={1}>
+                {resumable.query}
+              </AppText>
+            </View>
+            <Ionicons name="arrow-forward" size={20} color={colors.onPrimarySubtle} />
+          </Pressable>
+        ) : null}
         <View
           style={{
             flexDirection: 'row',
+            flexWrap: 'wrap',
             alignItems: 'center',
-            backgroundColor: colors.surface,
-            borderColor: colors.borderStrong,
-            borderWidth: 1,
-            borderRadius: radius.md,
-            paddingLeft: spacing.md,
+            justifyContent: 'space-between',
+            gap: spacing.sm,
           }}
         >
-          <Ionicons
-            name="search"
-            size={20}
-            color={colors.textSecondary}
-            importantForAccessibility="no"
-          />
-          <TextInput
-            testID="search-input"
-            accessibilityLabel="What do you sell?"
-            accessibilityLabelledBy="search-label"
-            placeholder="For example: RO plant, AC, UPS"
-            placeholderTextColor={colors.textSecondary}
-            value={query}
-            onChangeText={setQuery}
-            onSubmitEditing={() => submit(query)}
-            returnKeyType="search"
-            autoCapitalize="none"
-            autoCorrect={false}
-            maxLength={200}
-            style={{
-              flex: 1,
-              minHeight: minTouch + 4,
-              paddingHorizontal: spacing.sm,
-              color: colors.textPrimary,
-              fontSize: type.body.fontSize,
-            }}
-          />
-        </View>
-        <AppButton
-          testID="search-submit"
-          label="Search tenders"
-          icon="search"
-          onPress={() => submit(query)}
-          disabled={query.trim().length < 2}
-        />
-      </View>
-      {recent.length > 0 ? (
-        <View style={{ gap: spacing.xs }}>
-          <AppText variant="caption" tone="secondary">
-            Recent searches (kept on this device only)
-          </AppText>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm }}>
-            {recent.map((r) => (
-              <Pressable
-                key={r}
-                accessibilityRole="button"
-                accessibilityLabel={`Search again for ${r}`}
-                onPress={() => submit(r)}
-                style={({ pressed }) => ({
-                  minHeight: minTouch,
-                  justifyContent: 'center',
-                  paddingHorizontal: spacing.md,
-                  borderRadius: radius.pill,
-                  backgroundColor: pressed ? colors.primarySubtle : colors.surface,
-                  borderWidth: 1,
-                  borderColor: colors.border,
-                })}
-              >
-                <AppText variant="callout">{r}</AppText>
-              </Pressable>
-            ))}
+          <View style={{ gap: spacing.xs }}>
+            <AppText variant="title" accessibilityRole="header">
+              Open tenders
+            </AppText>
+            {phase !== 'loading' ? (
+              <AppText variant="caption" tone="secondary" testID="catalog-time">
+                {relativeCatalogTime(refreshedAt)}
+              </AppText>
+            ) : null}
           </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={'Sort by ' + (order === 'closing_soon' ? 'newest' : 'closing soon')}
+            onPress={() => setOrder(order === 'closing_soon' ? 'newest' : 'closing_soon')}
+            style={({ pressed }) => ({
+              minHeight: 48,
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 6,
+              opacity: pressed ? 0.6 : 1,
+            })}
+          >
+            <Ionicons name="swap-vertical" size={16} color={colors.primary} />
+            <AppText variant="label" tone="accent">
+              {order === 'closing_soon' ? 'Closing soon' : 'Newest'}
+            </AppText>
+          </Pressable>
         </View>
-      ) : null}
-      {resumable ? (
-        <Banner
-          testID="resume-banner"
-          tone="info"
-          title="Analysis in progress"
-          message={`Your analysis for "${resumable.query}" is still available.`}
-          action={{
-            label: 'Open analysis',
-            onPress: () => router.push(`/analysis/${encodeURIComponent(resumable.jobId)}`),
-          }}
-        />
-      ) : null}
-      <OfflineBanner />
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-        <AppText variant="headline" accessibilityRole="header">
-          Open tenders closing soon
-        </AppText>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Settings and privacy"
-          onPress={() => router.push('/settings')}
-          hitSlop={8}
-          style={{
-            minWidth: minTouch,
-            minHeight: minTouch,
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          <Ionicons name="settings-outline" size={22} color={colors.primary} />
-        </Pressable>
+        {error ? (
+          <Banner
+            tone="danger"
+            message={error}
+            action={{ label: 'Try again', onPress: () => void load('refresh') }}
+          />
+        ) : null}
       </View>
-      {!loading ? (
-        <AppText variant="caption" tone="secondary" testID="catalog-time">
-          {relativeCatalogTime(refreshedAt)}
-        </AppText>
-      ) : null}
-      {error ? (
-        <Banner
-          tone="danger"
-          message={error}
-          action={{ label: 'Try again', onPress: () => void load(true) }}
-        />
-      ) : null}
-    </View>
+    </>
   );
 
   return (
-    <FlatList
-      testID="feed-list"
-      data={items}
-      keyExtractor={(t) => t.bid_number}
-      renderItem={({ item }) => <TenderRow tender={item} onPress={openTender} showStatus={false} />}
-      ListHeaderComponent={header}
-      ListEmptyComponent={
-        loading ? (
-          <Skeleton lines={6} testID="feed-skeleton" />
-        ) : error ? undefined : (
-          <View style={{ padding: spacing.md }}>
-            <AppText tone="secondary">No open tenders are in the catalog yet.</AppText>
-          </View>
-        )
-      }
-      onEndReachedThreshold={0.5}
-      onEndReached={() => {
-        if (cursor && !loadingMore) {
-          setLoadingMore(true);
-          void load(false);
+    <SafeAreaView
+      style={{ flex: 1, backgroundColor: colors.brand }}
+      edges={['top', 'left', 'right']}
+    >
+      {focused ? <StatusBar style="light" /> : null}
+      <FlatList
+        testID="feed-list"
+        data={items}
+        keyExtractor={(t) => t.bid_number}
+        renderItem={({ item }) => (
+          <TenderRow tender={item} onPress={openTender} showStatus={false} />
+        )}
+        ListHeaderComponent={header}
+        ListEmptyComponent={
+          phase !== 'idle' ? (
+            <Skeleton lines={6} testID="feed-skeleton" />
+          ) : error ? undefined : (
+            <View style={{ padding: spacing.md, gap: spacing.md }}>
+              <AppText tone="secondary">No open tenders are in the catalog yet.</AppText>
+              <AppButton
+                kind="secondary"
+                label="Refresh catalog view"
+                icon="refresh"
+                onPress={() => void load('refresh')}
+              />
+            </View>
+          )
         }
-      }}
-      ListFooterComponent={loadingMore ? <Skeleton lines={2} /> : undefined}
-      refreshControl={
-        <RefreshControl
-          refreshing={false}
-          onRefresh={() => void load(true)}
-          tintColor={colors.primary}
-        />
-      }
-      keyboardShouldPersistTaps="handled"
-      contentInsetAdjustmentBehavior="automatic"
-      style={{ backgroundColor: colors.background }}
-    />
+        onEndReachedThreshold={0.4}
+        onEndReached={() => {
+          if (!error) void load('more');
+        }}
+        ListFooterComponent={phase === 'more' ? <Skeleton lines={2} /> : undefined}
+        refreshControl={
+          <RefreshControl
+            refreshing={phase === 'refresh'}
+            onRefresh={() => void load('refresh')}
+            tintColor={colors.primary}
+          />
+        }
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{
+          width: '100%',
+          maxWidth: 840,
+          alignSelf: 'center',
+          paddingBottom: spacing.xxl,
+        }}
+        style={{ backgroundColor: colors.background }}
+      />
+    </SafeAreaView>
   );
 }

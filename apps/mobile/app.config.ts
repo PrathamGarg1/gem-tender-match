@@ -14,7 +14,16 @@ const EAS_PROJECT_ID = process.env.EAS_PROJECT_ID ?? '';
 const GOOGLE_SERVICES_JSON = process.env.GOOGLE_SERVICES_JSON || undefined;
 
 function apiUrl(): string {
-  if (process.env.API_PUBLIC_URL) return process.env.API_PUBLIC_URL;
+  if (process.env.API_PUBLIC_URL) {
+    const url = new URL(process.env.API_PUBLIC_URL);
+    if (APP_ENV !== 'development' && url.protocol !== 'https:') {
+      throw new Error('Preview and production API_PUBLIC_URL must use HTTPS.');
+    }
+    if (url.username || url.password || url.search || url.hash || url.pathname !== '/') {
+      throw new Error('API_PUBLIC_URL must be a server origin.');
+    }
+    return url.origin;
+  }
   if (APP_ENV !== 'development') {
     throw new Error('API_PUBLIC_URL is required for preview and production builds.');
   }
@@ -25,13 +34,16 @@ if (!Number.isInteger(ANDROID_VERSION_CODE) || ANDROID_VERSION_CODE < 1) {
   throw new Error('ANDROID_VERSION_CODE must be a positive integer.');
 }
 
+if (!['development', 'preview', 'production'].includes(APP_ENV))
+  throw new Error('Invalid APP_ENV.');
 const universalLinks = API_DOMAIN !== '';
+if (universalLinks && new URL(apiUrl()).hostname !== API_DOMAIN)
+  throw new Error('API_DOMAIN_NAME must match the API_PUBLIC_URL host.');
 const release = APP_ENV !== 'development';
 
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
-  name:
-    APP_ENV === 'production' ? 'OnBusiness Tenders' : `OnBusiness Tenders (${APP_ENV})`,
+  name: APP_ENV === 'production' ? 'OnBusiness Tenders' : `OnBusiness Tenders (${APP_ENV})`,
   slug: 'onbusiness-gem-tender-match',
   owner: process.env.EAS_OWNER || undefined,
   version: VERSION,
@@ -40,6 +52,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   orientation: 'default',
   userInterfaceStyle: 'automatic',
   icon: './assets/icon.png',
+  web: { favicon: './assets/favicon.png' },
   ios: {
     bundleIdentifier: IOS_BUNDLE_ID,
     buildNumber: IOS_BUILD_NUMBER,
@@ -86,7 +99,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     adaptiveIcon: {
       foregroundImage: './assets/adaptive-icon.png',
       monochromeImage: './assets/adaptive-icon-monochrome.png',
-      backgroundColor: '#1B4A8F',
+      backgroundColor: '#1B55CC',
     },
     predictiveBackGestureEnabled: true,
     allowBackup: false,
@@ -120,7 +133,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         // Preview (ad hoc) and production builds both register with production APNs.
         mode: release ? 'production' : 'development',
         icon: './assets/notification-icon.png',
-        color: '#1B4A8F',
+        color: '#1B55CC',
         defaultChannel: 'analysis-ready',
         enableBackgroundRemoteNotifications: false,
       },
@@ -131,8 +144,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         image: './assets/splash.png',
         imageWidth: 240,
         resizeMode: 'contain',
-        backgroundColor: '#F7F6F2',
-        dark: { image: './assets/splash-dark.png', backgroundColor: '#121417' },
+        backgroundColor: '#F3F6FB',
+        dark: { image: './assets/splash-dark.png', backgroundColor: '#0A1324' },
       },
     ],
   ],

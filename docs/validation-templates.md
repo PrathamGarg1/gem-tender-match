@@ -7,7 +7,7 @@ Record only what was observed; leave a cell empty rather than guessing.
 
 ## Collecting the measured figures
 
-Run the analyses from the app (or `scripts/deploy/smoke_test.py`), then list the bid numbers in a
+Run approved analyses from the app. The deployment smoke test only browses. List the bid numbers in a
 file and run the read-only report inside the container:
 
 ```bash

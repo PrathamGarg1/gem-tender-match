@@ -11,10 +11,10 @@ from app.api.deps import get_container
 from app.api.errors import ApiException
 from app.api.models import (
     AnalysisJob,
-    BestThreeResponse,
     ErrorEnvelope,
     NotificationRegistration,
     NotificationRegistrationResult,
+    RankingResponse,
     SellerPreferences,
 )
 from app.container import Container
@@ -105,13 +105,13 @@ async def job_events(
     )
 
 
-@router.post("/{job_id}/rank", response_model=BestThreeResponse, responses=ERRORS)
+@router.post("/{job_id}/rank", response_model=RankingResponse, responses=ERRORS)
 async def rank(
     job_id: str,
     preferences: SellerPreferences,
     x_job_token: str | None = Header(default=None, alias="X-Job-Token"),
     container: Container = Depends(get_container),
-) -> BestThreeResponse:
+) -> RankingResponse:
     return await jobs_of(container).rank(job_id, x_job_token, preferences)
 
 

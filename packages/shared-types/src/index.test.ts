@@ -24,6 +24,7 @@ describe('shared helpers', () => {
     const id = '7f0a3c1e-1111-4a4a-9b9b-123456789abc';
     expect(parseJobDeepLink(deepLinkForJob('onbusinessgem', id), 'onbusinessgem')).toBe(id);
     expect(parseJobDeepLink('onbusinessgem://analysis/../../etc', 'onbusinessgem')).toBeNull();
+    expect(parseJobDeepLink('onbusinessgem://analysis/%E0%A4%A', 'onbusinessgem')).toBeNull();
     expect(parseJobDeepLink('https://example.com/analysis/abc', 'onbusinessgem')).toBeNull();
   });
 

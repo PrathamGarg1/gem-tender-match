@@ -1,6 +1,6 @@
-"""Manual catalog refresh and full index rebuild.
+"""Scheduled and manual catalog refresh and full index rebuild.
 
-There is no scheduler. The owner starts runs from the admin dashboard. A run:
+The worker and the owner dashboard share a durable lock. Each run
 walks the open-tender list into staging rows with page checkpoints, embeds only
 new or changed title/category inputs (all rows for a rebuild), builds and
 verifies a new vector matrix, then commits tenders, closures, embeddings, FTS
@@ -18,7 +18,7 @@ import math
 import sqlite3
 import uuid
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -44,6 +44,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+IST = timezone(timedelta(hours=5, minutes=30))
 LOCK_KEY = "catalog-run-lock"
 ACTIVE = ("running", "cancelling")
 RESUMABLE = ("interrupted", "cancelled", "failed")
@@ -133,6 +134,7 @@ class CatalogService:
         refreshed_at = parse_iso(refreshed) if refreshed else None
         stale = refreshed_at is None or utcnow() - refreshed_at > timedelta(hours=24)
         return CatalogStatus(
+            daily_refresh_hour_ist=self.c.settings.daily_refresh_hour_ist,
             last_successful_refresh_at=refreshed_at,
             open_tenders=count,
             catalog_version=version,
@@ -202,6 +204,35 @@ class CatalogService:
         return cur.rowcount
 
     # Commands ---------------------------------------------------------------
+
+    def refresh_if_due(self, now: datetime | None = None) -> str | None:
+        """Refresh once per IST date, including catch-up after a late start.
+
+        A manual refresh/rebuild after the scheduled time satisfies the daily
+        run. Persisted idempotency protects against duplicate worker ticks,
+        restarts and immediate retries of a cancelled or failed run.
+        """
+        hour = self.c.settings.daily_refresh_hour_ist
+        if hour is None:
+            return None
+        local = (now or utcnow()).astimezone(IST)
+        if local.hour < hour:
+            return None
+        scheduled = local.replace(hour=hour, minute=0, second=0, microsecond=0)
+        with self.c.db.read() as conn:
+            refreshed = get_setting(conn, "last_successful_refresh_at")
+        if refreshed and parse_iso(refreshed) >= scheduled:
+            return None
+        try:
+            run, created = self.start(CatalogRunMode.refresh, f"daily:{local.date().isoformat()}")
+        except CatalogConflictError as exc:
+            if exc.code == "catalog_run_active":
+                return None
+            raise
+        if not created:
+            return None
+        self.launch(run.run_id)
+        return run.run_id
 
     def start(self, mode: CatalogRunMode, idempotency_key: str) -> tuple[CatalogRun, bool]:
         """Create a run. Returns (run, created). Raises CatalogConflictError for 409 cases."""

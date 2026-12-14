@@ -1,8 +1,6 @@
 # AWS deployment
 
-Everything here is run by the owner, from a machine with credentials for account
-439446323592. Nothing deploys automatically: there is no pipeline, no scheduled job and no
-CDK call in CI except offline `cdk synth`. Every script that changes AWS shows what it will
+The owner runs these commands with access to the deployment account. CI only runs offline `cdk synth`. Every script that changes AWS shows what it will
 do and asks for a typed confirmation, with no flag to skip it.
 
 Region: ap-south-1 for everything except Bedrock (us-east-1, called cross-region by the
@@ -14,7 +12,7 @@ application). Development and production use the same stacks with `ENV_NAME=dev`
 | Stack                         | Contents                                                                                                                                                                                                                                                                                                           |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `OnBusinessGem-Prod-Stateful` | KMS key (rotation on), versioned private S3 bucket, ECR repository (immutable tags, scan on push, keep 10), Cognito admin pool (no self sign-up, TOTP MFA required in prod, `admins` group, hosted sign-in domain, PKCE public client), two generated HMAC secrets, the 30 GiB encrypted gp3 SQLite data volume |
-| `OnBusinessGem-Prod-App`      | VPC with two public subnets and no NAT, ALB (HTTPS, HTTP redirect, idle timeout 120 s), ACM certificate (DNS validated) unless one is supplied, Route 53 alias, one instance, c7g.xlarge in production and t4g.medium in development (IMDSv2, no key pair, no SSH, SSM only) with an Elastic IP, log groups, alarms and an encrypted alarm topic              |
+| `OnBusinessGem-Prod-App`      | VPC with two public subnets and no NAT, ALB (HTTPS, HTTP redirect, idle timeout 150 s), ACM certificate (DNS validated) unless one is supplied, Route 53 alias, one instance, c7g.xlarge in production and t4g.medium in development (IMDSv2, no key pair, no SSH, SSM only) with an Elastic IP, log groups, alarms and an encrypted alarm topic              |
 
 Production keeps the stateful resources on stack deletion and has termination protection on
 the stateful stack. Development removes them.

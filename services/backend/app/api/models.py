@@ -67,7 +67,7 @@ class TenderFeedResponse(StrictModel):
 
 
 class SearchRequest(StrictModel):
-    query: Annotated[str, StringConstraints(min_length=2, max_length=200)]
+    query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=200)]
     limit: int = Field(default=50, ge=1, le=50)
     start_analysis: bool = False
 
@@ -114,6 +114,9 @@ class AnalysisCandidate(StrictModel):
     title: str
     state: TenderReadStatus
     in_current_batch: bool
+    # Additive fields let a client revalidate a saved shortlist without ranking again.
+    is_open: bool | None = None
+    listing_revision: str | None = None
 
 
 class AnalysisJob(StrictModel):
@@ -127,6 +130,7 @@ class AnalysisJob(StrictModel):
     total_candidates: int
     expires_at: datetime
     candidates: list[AnalysisCandidate]
+    accepts_search_intent: bool | None = None
 
 
 class TriState(StrEnum):
@@ -138,6 +142,7 @@ class TriState(StrEnum):
 class SellerPreferences(StrictModel):
     """Processed transiently in memory for one ranking call. Never persisted or logged."""
 
+    search_intent: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] | None = None
     service_states: list[Annotated[str, StringConstraints(min_length=1, max_length=60)]] = Field(
         default_factory=list, max_length=36
     )
@@ -178,6 +183,8 @@ class Recommendation(StrictModel):
 
 
 class BestThreeResponse(StrictModel):
+    """Legacy contract retained for generated clients released before five recommendations."""
+
     status: Literal["complete", "expanding"]
     best_three: list[Recommendation]
     processed_candidates: int
@@ -185,6 +192,16 @@ class BestThreeResponse(StrictModel):
     next_batch_start: int | None = None
     next_batch_end: int | None = None
     retry_after_seconds: int | None = None
+
+
+class RankingResponse(BestThreeResponse):
+    recommendations: list[Recommendation] = Field(max_length=5)
+    ranking_method: Literal["ai", "rules"] = "ai"
+    best_three: list[Recommendation] = Field(
+        default_factory=list,
+        max_length=3,
+        deprecated="Use recommendations. This field supports earlier app builds.",
+    )
 
 
 class EvidenceReference(StrictModel):
@@ -216,6 +233,7 @@ class TenderItem(StrictModel):
     name: str
     quantity: float | None
     unit: str | None
+    delivery_days: int | None = Field(default=None, ge=0)
     evidence_ids: list[str]
     source: Literal["model", "boq"]
 
@@ -315,6 +333,7 @@ class CatalogRun(StrictModel):
 
 
 class CatalogStatus(StrictModel):
+    daily_refresh_hour_ist: int | None = Field(default=None, ge=0, le=23)
     last_successful_refresh_at: datetime | None
     open_tenders: int
     catalog_version: int

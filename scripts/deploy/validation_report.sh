@@ -11,7 +11,11 @@ if [ -z "$file" ] || [ ! -r "$file" ]; then
   echo "Usage: validation_report.sh <file with one GeM bid number per line>" >&2
   exit 2
 fi
-mapfile -t bids < <(tr -d '\r' <"$file" | grep -v '^[[:space:]]*$' | tr -d ' \t')
+# macOS ships Bash 3.2, which predates mapfile.
+bids=()
+while IFS= read -r bid || [ -n "$bid" ]; do
+  bids+=("$bid")
+done < <(tr -d '\r' <"$file" | grep -v '^[[:space:]]*$' | tr -d ' \t')
 if [ "${#bids[@]}" -eq 0 ]; then
   echo "No bid numbers in $file." >&2
   exit 2

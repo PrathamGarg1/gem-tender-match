@@ -223,7 +223,7 @@ export class ApplicationStack extends Stack {
       internetFacing: true,
       securityGroup: albSg,
       vpcSubnets: { subnetType: ec2.SubnetType.PUBLIC },
-      idleTimeout: Duration.seconds(120),
+      idleTimeout: Duration.seconds(150),
       dropInvalidHeaderFields: true,
       deletionProtection: c.retainState,
       ipAddressType: c.dualStack ? elbv2.IpAddressType.DUAL_STACK : elbv2.IpAddressType.IPV4,

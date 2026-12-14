@@ -1,47 +1,33 @@
-# Privacy and deletion behaviour
+# Privacy and deletion
 
-Engineering view of what the system keeps, where, and for how long. The user-facing policy is
-served at `/privacy` (`app/api/routes/public.py`). Store answers are in
-`docs/store-submission.md`.
+The public policy is served by `services/backend/app/api/routes/public.py` at `/privacy`. Sellers need no account. The deployed administrator uses a separate Cognito login.
 
-There are no accounts for sellers, and no users, profiles, saved searches or search history
-tables (`migrations/0001_initial.sql`).
+## Device behaviour
 
-## On the phone
+| Data | Storage and removal |
+| --- | --- |
+| Search history and default business profile | Up to eight searches and one saved profile in device secure storage. **Delete my data** clears them |
+| Jobs | Up to five records with a private token, query, answer snapshot and expiry. Expired, evicted or deleted jobs lose their local access keys |
+| Matches | In-memory cache for the current app session, cleared at deletion. On resume a status check removes revised and closed bids |
+| Notification registration | Job references, platform and registration time. The phone does not persist a copy of the native notification token in this store |
+| Browser preview | The same screens with in-memory storage. Reloading loses the preview state. No browser push |
 
-| Data | Where | Removed by |
-|---|---|---|
-| Recent searches, seller preferences | Secure storage (Keychain / Android Keystore-backed) | Settings, "Delete my data" |
-| Job IDs and job tokens for open analyses | Secure storage | "Delete my data"; a 410 from the server; expiry |
-| Best-three results | Memory for the app session only | App restart; "Delete my data" |
+## Server behaviour
 
-## On the server
+| Data | Processing and retention |
+| --- | --- |
+| Search words | Used in memory during retrieval. When the seller confirms the new shortlist form the phone includes the search words again for comparison by Bedrock in us-east-1. Older saved jobs omit them. An analysis retry key and request are stored as keyed digests |
+| Seller answers | Used only during ranking. Bedrock in us-east-1 may process these with compact public summaries. A retry, repair or another batch can involve further calls. Answers are excluded from the database and application logs |
+| Personalized ranking | A response and keyed input fingerprint can be reused for up to five minutes in memory, bounded to 128 jobs. The cache is lost on server restart |
+| Job access | The database contains a token digest, public bid numbers, scores, progress and timestamps. Access expires after 24 hours. Cleanup removes the digest, candidates, push associations and retry records. A seven-day expiry marker supports a clear expired response |
+| Notifications | SNS holds device endpoints. The database stores a keyed digest and endpoint reference. An association expires at the earlier of 24 hours and job expiry. A shared endpoint can serve multiple jobs |
+| Documents | The Mumbai deployment stores public listing metadata, cached text, tables, facts, excerpts and file information by bid and revision. Public documents may include buyer contact details. Original PDF downloads are temporary |
+| Usage and backups | Daily model counters and per-read usage contain no prompt content. Database backups follow their own storage lifecycle. Deleting local data does not rewrite backups |
 
-| Data | Stored as | Kept for |
-|---|---|---|
-| Search text | Not stored or logged. Used in memory to search | Request only |
-| Seller preferences | Not stored or logged. Sent once per batch to Bedrock (us-east-1) for ranking; model-invocation logging is off | Request only |
-| Client IP | Keyed HMAC bucket in memory for rate limits; never written to SQLite or logs | Rate-limit window |
-| Analysis job | Job ID, a digest of the job token, candidate bid numbers and scores | 24 hours, then a 7-day tombstone (ID and status only) so the app can show "expired" |
-| Idempotency keys | Keyed digests of the key and request | Until the job expires |
-| Device push token | Keyed HMAC digest plus the SNS endpoint ARN; the raw token goes only to SNS | At most 24 hours. "Turn off notifications" removes the job's link at once, and the digest and SNS endpoint as soon as no other open analysis uses them |
-| Tenders, document text, reads | Public GeM tender data, not personal | Closed tenders are marked closed by the next refresh |
-| Bedrock usage | Daily token counts and per-read token counts and duration; no prompt content | Life of the database |
+Turning off notifications requests removal of current registrations and marks jobs to prevent automatic registration. Failed attempts can be retried. **Delete my data** still removes local keys if a device is offline and explains any remaining delivery window. Already dispatched notifications cannot be recalled.
 
-Push messages contain only a "your analysis is ready" text and the job ID.
+## Operational checks
 
-## Logs
+Application logging excludes request bodies, query strings, search words, seller answers and access tokens. Check the actual Bedrock model-invocation logging configuration in us-east-1 before enabling live profile ranking. Verify deployment-specific access logging and retention before relying on store disclosures. See the [release checklist](release-readiness.md).
 
-JSON logs record method, route template, status, duration and correlation ID. Search, rank and
-notification request bodies, query strings, job tokens, device tokens, preferences and IP
-addresses are never logged. Error logs carry error codes, not content.
-
-## Tests that enforce this
-
-- `tests/e2e/test_local_stack.py` runs the whole journey over HTTP, then searches the SQLite
-  file and every captured log record for the search words, a capability phrase, the job token
-  and the device token. None may appear.
-- `tests/integration/test_analysis_jobs.py` and `test_notifications.py` cover expiry, tombstones
-  and immediate notification deletion.
-- `apps/mobile/__tests__/detail-settings.test.tsx` checks that "Delete my data" removes searches,
-  preferences, job tokens and push records from the device.
+The backend end-to-end tests check database and log output. Mobile tests cover local deletion, concurrent writes, session expiry, interrupted jobs, push opt-out and retries.

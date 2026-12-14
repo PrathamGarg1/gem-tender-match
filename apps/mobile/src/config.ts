@@ -15,13 +15,19 @@ const extra = (Constants.expoConfig?.extra ?? {}) as Partial<AppConfig> & {
   androidPushConfigured?: boolean;
 };
 
+// Browser QA runs against the same local origin as the preview bundle.
+const previewOrigin =
+  Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.origin : null;
 export const config: AppConfig = {
   appEnv: extra.appEnv ?? 'development',
-  apiUrl: extra.apiUrl ?? 'http://localhost:8000',
+  apiUrl: previewOrigin ?? extra.apiUrl ?? 'http://localhost:8000',
   deepLinkScheme: extra.deepLinkScheme ?? 'onbusinessgem',
   apnsEnvironment: extra.apnsEnvironment ?? 'development',
-  privacyPolicyUrl: extra.privacyPolicyUrl ?? 'http://localhost:8000/privacy',
-  pushAvailable: Platform.OS !== 'android' || extra.androidPushConfigured !== false,
+  privacyPolicyUrl: previewOrigin
+    ? previewOrigin + '/privacy'
+    : (extra.privacyPolicyUrl ?? 'http://localhost:8000/privacy'),
+  pushAvailable:
+    Platform.OS !== 'web' && (Platform.OS !== 'android' || extra.androidPushConfigured !== false),
 };
 
 export const appVersion: string = Constants.expoConfig?.version ?? '0.0.0';

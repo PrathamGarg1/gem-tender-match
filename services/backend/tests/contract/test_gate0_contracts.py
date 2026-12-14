@@ -84,7 +84,7 @@ def test_openapi_contains_core_contracts(client: TestClient) -> None:
         "AnalysisJob",
         "AnalysisCandidate",
         "TenderReadStatus",
-        "BestThreeResponse",
+        "RankingResponse",
         "TenderDetail",
         "TenderItem",
         "DeliveryPlace",

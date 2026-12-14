@@ -16,6 +16,8 @@ export type AnalysisJob = Schemas['AnalysisJob'];
 export type AnalysisJobStart = Schemas['AnalysisJobStart'];
 export type AnalysisCandidate = Schemas['AnalysisCandidate'];
 export type SellerPreferences = Schemas['SellerPreferences'];
+export type RankingResponse = Schemas['RankingResponse'];
+/** @deprecated Use RankingResponse.recommendations for the full shortlist. */
 export type BestThreeResponse = Schemas['BestThreeResponse'];
 export type Recommendation = Schemas['Recommendation'];
 export type LabelledRequirement = Schemas['LabelledRequirement'];
@@ -51,6 +53,7 @@ export interface ClientOptions {
   baseUrl: string;
   fetch?: typeof fetch;
   timeoutMs?: number;
+  rankTimeoutMs?: number;
   getAccessToken?: () => Promise<string | null> | string | null;
 }
 
@@ -67,9 +70,18 @@ export function createApi(options: ClientOptions) {
   const baseFetch = options.fetch ?? globalThis.fetch.bind(globalThis);
   const timedFetch: typeof fetch = async (input, init) => {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const url = typeof input === 'string' ? input : 'url' in input ? input.url : input.href;
+    const timeout = /\/analysis-jobs\/[^/]+\/rank(?:[?#]|$)/.test(url)
+      ? (options.rankTimeoutMs ?? timeoutMs)
+      : timeoutMs;
+    const signal =
+      init?.signal ?? (typeof input === 'object' && 'signal' in input ? input.signal : undefined);
+    const abort = () => controller.abort();
+    if (signal?.aborted) abort();
+    else signal?.addEventListener('abort', abort, { once: true });
+    const timer = setTimeout(abort, timeout);
     try {
-      return await baseFetch(input, { ...init, signal: init?.signal ?? controller.signal });
+      return await baseFetch(input, { ...init, signal: controller.signal });
     } catch (error) {
       throw new ApiClientError(0, {
         code: controller.signal.aborted ? 'timeout' : 'network_error',
@@ -78,6 +90,7 @@ export function createApi(options: ClientOptions) {
       });
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
     }
   };
   const client = createClient<paths>({ baseUrl: options.baseUrl, fetch: timedFetch });

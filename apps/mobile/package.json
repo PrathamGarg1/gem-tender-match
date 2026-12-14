@@ -9,12 +9,14 @@
     "ios": "expo run:ios",
     "typecheck": "tsc --noEmit",
     "lint": "prettier --check app src __tests__ app.config.ts",
-    "test": "jest --ci",
+    "test": "jest --ci --watchman=false",
+    "export:web": "expo export --platform web --output-dir dist",
     "config:check": "expo config --type public --json > /dev/null",
     "doctor": "expo-doctor",
     "export:check": "expo export --platform android --platform ios --output-dir /tmp/onbusiness-mobile-export"
   },
   "dependencies": {
+    "@expo/metro-runtime": "~58.0.19",
     "@expo/vector-icons": "^15.0.2",
     "@onbusiness/api-client": "workspace:*",
     "@onbusiness/design-tokens": "workspace:*",
@@ -39,9 +41,11 @@
     "react-dom": "19.3.0",
     "react-native": "0.88.2",
     "react-native-safe-area-context": "~5.11.1",
-    "react-native-screens": "~4.31.0"
+    "react-native-screens": "~4.31.0",
+    "react-native-web": "~0.21.4"
   },
   "devDependencies": {
+    "@react-native/metro-config": "0.88.2",
     "@testing-library/react-native": "14.1.1",
     "@types/jest": "30.0.0",
     "@types/node": "22.20.8",

@@ -9,7 +9,7 @@ export function OfflineBanner() {
       testID="offline-banner"
       tone="caution"
       title="You are offline"
-      message="Results already on screen stay available. We will retry when you reconnect."
+      message="You can still view loaded results. Retry after reconnecting."
     />
   );
 }

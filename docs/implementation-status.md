@@ -1,4 +1,6 @@
-# Implementation status
+# Implementation status — historical record
+
+> This record predates the current release candidate. Use [release readiness](release-readiness.md) for the latest checks and [architecture](architecture.md) for current defaults.
 
 Checklist of build gates from the master specification. A gate is complete only when its tests and acceptance checks pass. Live AWS work is never claimed until it has actually run.
 

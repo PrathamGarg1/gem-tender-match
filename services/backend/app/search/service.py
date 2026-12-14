@@ -47,19 +47,27 @@ class SearchService:
         ).fetchall()
         return [str(r[0]) for r in rows]
 
-    def vector(self, query: str, limit: int = VECTOR_TOP) -> list[str]:
-        snapshot = self._vectors.snapshot
-        if snapshot is None or self._embedder is None or not snapshot.bid_numbers:
-            return []
-        return [bid for bid, _ in snapshot.top_k(self._embedder.embed_query(query), limit)]
-
     def search(self, query: str, limit: int) -> SearchResult:
         started = time.perf_counter()
         normalized = normalize_text(query)
-        vector_ranked = self.vector(normalized)
+        # Embed once outside the transaction. A refresh can publish while this runs.
+        before = self._vectors.snapshot
+        query_vector = (
+            self._embedder.embed_query(normalized)
+            if self._embedder is not None and before and before.bid_numbers
+            else None
+        )
         now = iso(utcnow())
         with self._db.read() as conn:
             version = int(get_setting(conn, "catalog_version") or 0)
+            snapshot = before if before and before.catalog_version == version else self._vectors.snapshot
+            # Between the DB commit and matrix swap only the lexical index is current.
+            # Never fuse a ranking from a different generation into this read snapshot.
+            vector_ranked = (
+                [bid for bid, _ in snapshot.top_k(query_vector, VECTOR_TOP)]
+                if snapshot and snapshot.catalog_version == version and query_vector is not None
+                else []
+            )
             lexical_ranked = self.lexical(conn, normalized)
             fused = fuse(lexical_ranked, vector_ranked)
             top = max_fused_score()
@@ -69,7 +77,7 @@ class SearchService:
                 chunk = fused[start : start + 100]
                 placeholders = ",".join("?" for _ in chunk)
                 rows = conn.execute(
-                    f"SELECT t.*, r.state AS read_state FROM tenders t "
+                    f"SELECT t.*, CASE WHEN t.listing_revision = r.listing_revision THEN r.state END AS read_state FROM tenders t "
                     f"LEFT JOIN tender_reads r ON r.bid_number = t.bid_number "
                     f"WHERE t.bid_number IN ({placeholders}) AND t.is_open = 1 "
                     f"AND (t.end_at IS NULL OR t.end_at > ?)",

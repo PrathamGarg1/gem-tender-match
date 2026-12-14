@@ -61,7 +61,11 @@ class UrlPolicy:
         """Return the normalized URL or raise UnsafeUrlError with a stable code."""
         if not url or len(url) > 4096 or any(ord(c) < 32 for c in url):
             raise UnsafeUrlError("url_invalid")
-        parts = urlsplit(url.strip())
+        try:
+            parts = urlsplit(url.strip())
+            port = parts.port
+        except ValueError as exc:
+            raise UnsafeUrlError("url_invalid") from exc
         if parts.username is not None or parts.password is not None or "@" in parts.netloc:
             raise UnsafeUrlError("url_userinfo")
         host = (parts.hostname or "").lower().rstrip(".")
@@ -73,7 +77,7 @@ class UrlPolicy:
             return parts.geturl()
         if parts.scheme != "https":
             raise UnsafeUrlError("url_scheme")
-        if parts.port not in (None, 443):
+        if port not in (None, 443):
             raise UnsafeUrlError("url_port")
         try:
             ipaddress.ip_address(host)

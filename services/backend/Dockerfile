@@ -71,6 +71,6 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
     CMD ["python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/v1/health/live', timeout=4).status == 200 else 1)"]
 
 # Exactly one worker process: it owns SQLite writes and the durable job leases.
-# Keep-alive exceeds the load balancer idle timeout (120 s).
+# Keep-alive exceeds the load balancer idle timeout (150 s).
 CMD ["uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", \
-     "--workers", "1", "--timeout-keep-alive", "130", "--no-server-header", "--no-access-log"]
+     "--workers", "1", "--timeout-keep-alive", "160", "--no-server-header", "--no-access-log"]

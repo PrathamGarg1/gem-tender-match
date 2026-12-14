@@ -106,6 +106,30 @@ def test_service_states() -> None:
     none = candidate("B1", places=[])
     result = check_eligibility(none, SellerPreferences(service_states=["Kerala"]))
     assert result.eligible and "could not be confirmed" in result.cautions[0]
+    assert result.needs_confirmation
+
+
+def test_uncertain_eligibility_cannot_be_labelled_strong() -> None:
+    prefs = SellerPreferences(
+        capabilities="RO plant",
+        service_states=["Maharashtra"],
+        max_emd_inr=70000,
+        mse=True,
+        turnover_lakh=10,
+    )
+    for c in (
+        candidate("B1", places=[{"state": "Maharashtra"}, {"state": "Goa"}]),
+        candidate("B1", places=[]),
+        candidate("B1", [rule("emd_required", True)]),
+        candidate("B1", [rule("min_turnover_lakh", 25), rule("mse_relaxation", "partial")]),
+    ):
+        checks = check_eligibility(c, prefs)
+        assert checks.eligible and checks.needs_confirmation and checks.cautions
+        summary = candidate_summary(c, checks)
+        result = validate_ranking(
+            {"recommendations": [entry("B1")]}, {"B1": c}, {"B1": summary}, {"B1": checks}, prefs, 70
+        )
+        assert result[0].cautions and not result[0].strong_match
 
 
 def _validate(raw: dict[str, Any], prefs: SellerPreferences | None = None) -> list[Any]:
@@ -229,9 +253,10 @@ def _validate_tender(raw_entry: dict[str, Any]) -> Any:
     prefs = SellerPreferences(capabilities="RO plants")
     c = tender()
     elig = {"B1": check_eligibility(c, prefs)}
-    out = validate_ranking(
-        {"best_three": [raw_entry]}, {"B1": c}, {"B1": candidate_summary(c, elig["B1"])}, elig, prefs, 70
-    )
+    summary = candidate_summary(c, elig["B1"])
+    # This group exercises citation accuracy with all the test lines in the prompt.
+    summary["evidence"] = TENDER_EVIDENCE
+    out = validate_ranking({"best_three": [raw_entry]}, {"B1": c}, {"B1": summary}, elig, prefs, 70)
     assert len(out) == 1
     return out[0]
 
@@ -452,6 +477,7 @@ def test_seller_limit_supports_a_number_the_document_does_not_repeat() -> None:
     # E68 says the EMD is not required; it does not state 50000, so the amount claim is dropped.
     assert out[0].why == []
     c.result["evidence"].append({"evidence_id": "E75", "text": "EMD Amount 24870"})
+    c.result["rules"].append(rule("emd_amount", 24870, ev="E75"))
     out = validate_ranking(
         {
             "best_three": [
@@ -473,3 +499,54 @@ def test_seller_limit_supports_a_number_the_document_does_not_repeat() -> None:
         70,
     )
     assert out[0].why == ["EMD amount (24870) is below the seller's maximum INR 100,000."]
+
+
+def test_oversized_fifty_bid_prompt_keeps_all_candidates_and_cited_evidence() -> None:
+    from app.ai.ranking import PROMPT_SUMMARY_BYTES
+
+    prefs = SellerPreferences()
+    c = tender()
+    summary = candidate_summary(c, check_eligibility(c, prefs))
+    summary["evidence"]["E89"] = "भारी " * 1000
+    summaries = [{**summary, "bid_number": f"GEM/B/{n}"} for n in range(50)]
+    prompt = rank_user_prompt(prefs, summaries)
+    assert len(prompt.encode()) < PROMPT_SUMMARY_BYTES + 1000
+    for item in summaries:
+        assert f'"bid_number":"{item["bid_number"]}"' in prompt
+    assert '"E89"' in prompt and "भारी" in prompt
+
+
+def test_ranking_cannot_cite_evidence_omitted_or_trimmed_from_the_prompt() -> None:
+    prefs = SellerPreferences()
+    c = tender()
+    elig = {"B1": check_eligibility(c, prefs)}
+    summary = candidate_summary(c, elig["B1"])
+    summary["evidence"]["E64"] = "Consignee:"
+    raw = entry(
+        "B1",
+        headline={"text": "RO plant", "evidence_ids": ["E89"]},
+        why=[
+            {"text": "Payment within 10 days", "evidence_ids": ["E60"]},
+            {"text": "Delivery in Nashik, Maharashtra", "evidence_ids": ["E64"]},
+            {"text": "No EMD is required", "evidence_ids": ["E68"]},
+        ],
+    )
+    result = validate_ranking({"recommendations": [raw]}, {"B1": c}, {"B1": summary}, elig, prefs, 70)
+    assert result[0].why == ["No EMD is required"]
+
+
+def test_conflicting_totals_cannot_be_a_strong_match_and_boq_is_in_context() -> None:
+    c = candidate("B1")
+    c.result["meta"]["conflicts"] = [{"field": "Total quantity"}]
+    c.result["boq"] = [
+        {"name": "RO plant", "quantity": 2, "unit": "Nos", "evidence_ids": ["E3"], "delivery_days": 15}
+    ]
+    prefs = SellerPreferences()
+    checks = check_eligibility(c, prefs)
+    assert any("different totals" in text for text in checks.cautions)
+    summary = candidate_summary(c, checks)
+    assert summary["items"][0]["delivery_days"] == 15
+    assert len(summary["items"]) == 1
+    assert not validate_ranking(
+        {"recommendations": [entry("B1")]}, {"B1": c}, {"B1": summary}, {"B1": checks}, prefs, 70
+    )[0].strong_match

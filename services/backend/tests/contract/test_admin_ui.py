@@ -6,6 +6,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from app.config.secrets import load_secrets
 from app.main import create_app
 from tests.support import HashingEmbedder
 from tests.support import test_settings as make_settings
@@ -28,7 +29,14 @@ def built_admin(tmp_path: Path) -> Path:
 
 def client_for(tmp_path: Path, **overrides: object) -> TestClient:
     settings = make_settings(tmp_path, admin_static_dir=built_admin(tmp_path), **overrides)
-    return TestClient(create_app(settings, run_worker=False, embedder=HashingEmbedder()))
+    return TestClient(
+        create_app(
+            settings,
+            run_worker=False,
+            embedder=HashingEmbedder(),
+            secrets=load_secrets(make_settings(tmp_path)),
+        )
+    )
 
 
 def test_admin_pages_have_strict_security_headers(tmp_path: Path) -> None:
@@ -49,7 +57,21 @@ def test_admin_pages_have_strict_security_headers(tmp_path: Path) -> None:
             assert response.headers["Cache-Control"] == "no-store"
         assert client.get("/admin", follow_redirects=False).headers["location"] == "/admin/"
         config = client.get("/admin/config.json")
-        assert config.json() == {"cognitoDomain": "auth.example.test", "clientId": "spa-client"}
+        assert config.json() == {
+            "authRequired": False,
+            "cognitoDomain": "auth.example.test",
+            "clientId": "spa-client",
+        }
+
+
+def test_deployed_admin_uses_hosted_sign_in(tmp_path: Path) -> None:
+    with client_for(
+        tmp_path, app_env="development", cognito_domain="login.example.test", cognito_app_client_id="test-spa"
+    ) as client:
+        cfg = client.get("/admin/config.json")
+        assert cfg.json()["authRequired"] is True
+        assert "connect-src 'self' https://login.example.test;" in cfg.headers["Content-Security-Policy"]
+        assert client.get("/v1/admin/me").status_code == 401
 
 
 def test_admin_assets_are_confined_to_the_build(tmp_path: Path) -> None:
@@ -66,7 +88,11 @@ def test_admin_assets_are_confined_to_the_build(tmp_path: Path) -> None:
 def test_admin_config_without_cognito_is_empty_and_pages_absent_without_build(tmp_path: Path) -> None:
     settings = make_settings(tmp_path)
     with TestClient(create_app(settings, run_worker=False, embedder=HashingEmbedder())) as client:
-        assert client.get("/admin/config.json").json() == {"cognitoDomain": "", "clientId": ""}
+        assert client.get("/admin/config.json").json() == {
+            "authRequired": False,
+            "cognitoDomain": "",
+            "clientId": "",
+        }
         assert client.get("/admin/").status_code == 404
 
 
@@ -77,8 +103,8 @@ SCHEDULER_PATTERNS = re.compile(
 )
 
 
-def test_no_automatic_catalog_scheduler_exists() -> None:
-    """The owner starts every catalog refresh by hand; nothing may start one on a timer."""
+def test_no_second_catalog_scheduler_exists() -> None:
+    """The durable worker owns daily refresh. There must be no competing external scheduler."""
     roots = [BACKEND / "app", REPO / "infra", REPO / "scripts"]
     # The only timer allowed is the daily backup restore test, which never touches the catalog.
     allowed = {"onbusiness-backup-verify.timer"}

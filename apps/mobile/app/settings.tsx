@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { Alert, Linking, ScrollView } from 'react-native';
+import { Alert, AppState, Linking, Platform, ScrollView } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import * as Notifications from 'expo-notifications';
 import * as WebBrowser from 'expo-web-browser';
@@ -9,6 +9,7 @@ import { appVersion, config } from '../src/config';
 import { useApi } from '../src/api';
 import { revokeJobNotifications } from '../src/notifications';
 import { deleteAllLocalData, loadPushRegistration } from '../src/storage';
+import { clearShortlists } from '../src/shortlist';
 import { useTheme } from '../src/theme';
 
 type Permission = 'granted' | 'denied' | 'undetermined';
@@ -30,51 +31,105 @@ export default function Settings() {
   const [registered, setRegistered] = useState(false);
   const [revoking, setRevoking] = useState(false);
   const [deleted, setDeleted] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [confirming, setConfirming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
-      void Notifications.getPermissionsAsync().then((p) => setPermission(p.status as Permission));
-      void loadPushRegistration().then((push) => setRegistered(Boolean(push?.jobIds.length)));
+      let active = true;
+      const refresh = () => {
+        if (config.pushAvailable)
+          void Notifications.getPermissionsAsync()
+            .then((p) => {
+              if (active) setPermission(p.status as Permission);
+            })
+            .catch(() => undefined);
+        void loadPushRegistration()
+          .then((push) => {
+            if (active) setRegistered(Boolean(push?.jobIds.length));
+          })
+          .catch(() => undefined);
+      };
+      refresh();
+      const listener = AppState.addEventListener('change', (s) => {
+        if (s === 'active') refresh();
+      });
+      return () => {
+        active = false;
+        listener.remove();
+      };
     }, []),
   );
 
   const turnOffNotifications = async () => {
     setRevoking(true);
-    try {
-      await revokeJobNotifications(api);
-      setRegistered(false);
-    } finally {
-      setRevoking(false);
-    }
+    const done = await revokeJobNotifications(api);
+    setRegistered(!done);
+    setNotice(done ? '' : 'Could not stop every notification. Reconnect and try again.');
+    setRevoking(false);
   };
 
+  const remove = async () => {
+    setConfirming(false);
+    setDeleting(true);
+    setNotice('');
+    try {
+      clearShortlists();
+      clearCachedRecommendations();
+      const revoked = await revokeJobNotifications(api);
+      await deleteAllLocalData();
+      setRegistered(false);
+      setDeleted(true);
+      if (!revoked)
+        setNotice(
+          'Local data was cleared. A pending notification may still arrive before its registration expires within 24 hours.',
+        );
+    } catch {
+      setNotice('Could not remove all local data. Please try again.');
+    } finally {
+      setDeleting(false);
+    }
+  };
   const confirmDelete = () => {
+    if (Platform.OS === 'web') {
+      setConfirming(true);
+      return;
+    }
     Alert.alert(
       'Delete data on this phone?',
       'This removes recent searches, saved preferences, analysis keys and cached recommendations from this phone.',
       [
         { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: () => {
-            void (async () => {
-              await revokeJobNotifications(api);
-              await deleteAllLocalData();
-              setRegistered(false);
-              clearCachedRecommendations();
-              setDeleted(true);
-            })();
-          },
-        },
+        { text: 'Delete', style: 'destructive', onPress: () => void remove() },
       ],
     );
   };
 
   return (
     <ScrollView
-      contentContainerStyle={{ padding: spacing.md, gap: spacing.md, paddingBottom: spacing.xxl }}
+      contentContainerStyle={{
+        width: '100%',
+        maxWidth: 760,
+        alignSelf: 'center',
+        padding: spacing.md,
+        gap: spacing.md,
+        paddingBottom: spacing.xxl,
+      }}
     >
+      <Card>
+        <SectionTitle>Business profile</SectionTitle>
+        <AppText variant="callout" tone="secondary">
+          Update your supply capabilities, locations and bid limits for future searches.
+        </AppText>
+        <AppButton
+          kind="secondary"
+          label="Edit preferences"
+          icon="options-outline"
+          onPress={() => router.push('/preferences')}
+        />
+      </Card>
+      {notice ? <Banner tone="caution" message={notice} /> : null}
       <Card>
         <SectionTitle>Notifications</SectionTitle>
         <AppText testID="notification-state">
@@ -95,6 +150,7 @@ export default function Settings() {
             label="Stop notifications for current analyses"
             accessibilityHint="Removes this phone's notification registration from our server"
             busy={revoking}
+            disabled={deleting}
             onPress={() => void turnOffNotifications()}
           />
         ) : null}
@@ -103,13 +159,16 @@ export default function Settings() {
       <Card>
         <SectionTitle>Your data</SectionTitle>
         <AppText variant="callout">
-          You do not need an account. Your searches, preferences and analysis keys are kept only on
-          this phone.
+          {Platform.OS === 'web'
+            ? 'This preview keeps searches, preferences and analysis keys in memory until the page is reloaded.'
+            : 'You do not need an account. Your searches, preferences and analysis keys are saved in secure storage on this phone.'}
         </AppText>
         <AppText variant="callout">
           When you search, the words you type are sent to our server to find matching tenders and
-          are not saved or logged. When you ask for best matches, your preferences are sent once to
-          Amazon Bedrock in the United States (us-east-1) to rank tenders, and are not saved.
+          are not saved or logged. When you ask for best matches, your preferences are sent for
+          ranking to Amazon Bedrock in the United States (us-east-1). Your answers are not stored in
+          the server database. The server can reuse the ranking in memory for five minutes if you
+          reconnect.
         </AppText>
         <AppText variant="callout">
           If you allow notifications, your phone&apos;s notification address is kept in protected
@@ -125,7 +184,9 @@ export default function Settings() {
       </Card>
 
       <Card>
-        <SectionTitle>Delete data on this phone</SectionTitle>
+        <SectionTitle>
+          {Platform.OS === 'web' ? 'Clear this preview' : 'Delete data on this phone'}
+        </SectionTitle>
         {deleted ? (
           <Banner
             testID="deleted"
@@ -133,12 +194,22 @@ export default function Settings() {
             message="Searches, preferences, analysis keys and cached recommendations were deleted."
           />
         ) : null}
+        {confirming ? (
+          <Banner
+            tone="caution"
+            title="Clear this preview?"
+            message="Your saved answers and analyses will be removed from this tab."
+            action={{ label: 'Cancel', onPress: () => setConfirming(false) }}
+          />
+        ) : null}
         <AppButton
           testID="delete-data"
           kind="danger"
           icon="trash-outline"
-          label="Delete my data"
-          onPress={confirmDelete}
+          label={confirming ? 'Confirm deletion' : 'Delete my data'}
+          busy={deleting}
+          disabled={revoking}
+          onPress={confirming ? () => void remove() : confirmDelete}
         />
       </Card>
 
