@@ -31,7 +31,7 @@ def test_gem_end_dates_are_ist_wall_clocks() -> None:
     assert Settings(_env_file=None, app_env="test").gem_end_date_z_is_ist is True
 
 
-@pytest.mark.parametrize("missing", ["s3_bucket", "cognito_user_pool_id", "job_token_hmac_secret_arn"])
+@pytest.mark.parametrize("missing", ["s3_bucket", "job_token_hmac_secret_arn"])
 def test_production_requires_deployed_resources(missing: str) -> None:
     with pytest.raises(ValidationError, match=missing):
         make(**{missing: None})
@@ -42,7 +42,6 @@ def test_production_requires_deployed_resources(missing: str) -> None:
     [
         ({"job_token_hmac_secret": "x" * 40}, "direct HMAC secret values"),
         ({"gem_allow_insecure_test_hosts": True}, "gem_allow_insecure_test_hosts"),
-        ({"cognito_jwks_url": "file:///tmp/jwks.json"}, "cognito_jwks_url must be HTTPS"),
         ({"embedding_model_dir": None}, "EMBEDDING_MODEL_DIR"),
     ],
 )

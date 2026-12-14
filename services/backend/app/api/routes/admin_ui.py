@@ -1,8 +1,6 @@
 """Serves the compiled admin dashboard under /admin/ with strict security headers.
 
-Every admin API call is authorized by the access token; these files are public and contain
-no secrets. The runtime config only carries the Cognito hosted-UI domain and the public
-SPA client ID.
+The dashboard and its API are open. These files contain no secrets.
 """
 
 from __future__ import annotations
@@ -29,8 +27,6 @@ _CONTENT_TYPES = {
 
 def admin_headers(settings: Settings) -> dict[str, str]:
     connect = "'self'"
-    if settings.cognito_domain:
-        connect += f" https://{settings.cognito_domain}"
     headers = {
         "Content-Security-Policy": (
             "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "

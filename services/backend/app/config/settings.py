@@ -176,8 +176,6 @@ class Settings(BaseSettings):
                 name
                 for name in (
                     "s3_bucket",
-                    "cognito_user_pool_id",
-                    "cognito_app_client_id",
                     "job_token_hmac_secret_arn",
                     "request_hmac_secret_arn",
                 )
@@ -189,8 +187,6 @@ class Settings(BaseSettings):
                 raise ValueError("direct HMAC secret values are not allowed in production")
             if self.gem_allow_insecure_test_hosts:
                 raise ValueError("gem_allow_insecure_test_hosts is not allowed in production")
-            if self.cognito_jwks_url and not self.cognito_jwks_url.startswith("https://"):
-                raise ValueError("cognito_jwks_url must be HTTPS in production")
             if self.embedding_model_dir is None:
                 raise ValueError("production requires EMBEDDING_MODEL_DIR with the pinned model artifact")
         return self

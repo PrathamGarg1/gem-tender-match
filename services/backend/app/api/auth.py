@@ -1,8 +1,6 @@
-"""Cognito access-token validation for the owner admin dashboard.
+"""Owner dashboard identity.
 
-Rules: signature from the user-pool JWKS, exact issuer, unexpired, token_use=access,
-client_id equal to the admin app client, and cognito:groups containing admins.
-The ID-token `aud` rule is deliberately not used: access tokens carry client_id.
+The catalog admin is open. require_admin does not check a sign-in token.
 """
 
 from __future__ import annotations
@@ -77,18 +75,9 @@ class AdminTokenVerifier:
         return AdminPrincipal(username=username, groups=[str(g) for g in groups])
 
 
-def require_admin(request: Request) -> AdminPrincipal:
-    from app.api.deps import get_container
-
-    container = get_container(request)
-    header = request.headers.get("authorization", "")
-    scheme, _, token = header.partition(" ")
-    if scheme.lower() != "bearer" or not token:
-        raise ApiException(401, "missing_token", "Sign in to continue.")
-    verifier = container.admin_auth
-    if verifier is None:
-        raise ApiException(503, "admin_auth_unconfigured", "Admin authentication is not configured.")
-    return verifier.verify(token.strip())
+def require_admin(_request: Request) -> AdminPrincipal:
+    """The owner dashboard is open. There is no sign-in."""
+    return AdminPrincipal(username="owner", groups=[ADMIN_GROUP])
 
 
 AdminDep = Depends(require_admin)

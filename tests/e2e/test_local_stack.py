@@ -166,9 +166,8 @@ def test_seller_journey_over_http(stack: Stack, caplog: pytest.LogCaptureFixture
     not_ready = s.http.get("/v1/health/ready")
     assert not_ready.status_code == 503 and not_ready.json()["checks"]["catalog_index"] is False
 
-    # Owner: admin API only, then the first catalog refresh.
-    assert s.http.get("/v1/admin/me").status_code == 401
-    assert s.http.get("/v1/admin/me", headers=s.admin).json()["groups"] == ["admins"]
+    # Owner: the catalog admin is open, then the first catalog refresh.
+    assert s.http.get("/v1/admin/me").json()["groups"] == ["admins"]
     run = refresh_catalog(s)
     assert run["status"] == "succeeded", run
     assert run["num_found"] == 36

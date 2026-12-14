@@ -6,8 +6,7 @@
     uv run python ../../scripts/deploy/smoke_test.py http://127.0.0.1:8000 --local
 
 Checks: HTTP to HTTPS redirect, TLS, live and ready health, one catalog search, the public
-pages and app-link files, the admin dashboard headers and configuration, the Cognito issuer
-and that admin endpoints reject anonymous calls. Bedrock is checked separately by
+pages and app-link files, and the open admin dashboard. Bedrock is checked separately by
 bedrock_smoke.py. Prints status codes and counts only, never request or response bodies.
 Exit code 0 only when every required check passes.
 """
@@ -98,18 +97,9 @@ class Smoke:
         expect("default-src 'none'" in csp and "frame-ancestors 'none'" in csp, "missing strict CSP")
         if not self.local:
             expect("max-age=" in r.headers.get("strict-transport-security", ""), "missing HSTS")
-        config = self.get("/admin/config.json").json()
-        expect(bool(config.get("clientId")) and bool(config.get("cognitoDomain")), "admin config incomplete")
-        anonymous = self.get("/v1/admin/me")
-        expect(anonymous.status_code == 401, f"/v1/admin/me without a token returned {anonymous.status_code}")
-        return "headers, configuration and anonymous rejection"
-
-    def cognito(self) -> str:
-        config = self.get("/admin/config.json").json()
-        domain = config["cognitoDomain"]
-        r = self.client.get(f"https://{domain}/oauth2/authorize", params={"response_type": "code"})
-        expect(r.status_code < 500, f"hosted sign-in returned {r.status_code}")
-        return f"hosted domain {domain} responds"
+        me = self.get("/v1/admin/me")
+        expect(me.status_code == 200, f"/v1/admin/me returned {me.status_code}")
+        return "headers and open catalog admin"
 
     def run(self) -> int:
         if not self.local:
@@ -119,8 +109,6 @@ class Smoke:
         self.check("search", self.search)
         self.check("public pages", self.public_pages)
         self.check("admin dashboard", self.admin)
-        if not self.local:
-            self.check("Cognito hosted sign-in", self.cognito)
         print(f"\n{self.failures} failed, {self.warnings} warnings")
         return 1 if self.failures else 0
 
@@ -136,7 +124,7 @@ def main() -> int:
     )
     parser.add_argument("base_url")
     parser.add_argument(
-        "--local", action="store_true", help="plain HTTP local server: skip TLS, HSTS and Cognito"
+        "--local", action="store_true", help="plain HTTP local server: skip TLS and HSTS"
     )
     args = parser.parse_args()
     if not args.local and not args.base_url.startswith("https://"):

@@ -8,11 +8,7 @@ import {
 } from '@onbusiness/api-client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
-import { accessToken, authorizeUrl, codeChallenge } from './auth';
 import { Catalog } from './Catalog';
-
-const CONFIG = { cognitoDomain: 'auth.example.test', clientId: 'admin-client' };
-const loadConfig = () => Promise.resolve(CONFIG);
 
 function run(overrides: Partial<CatalogRun> = {}): CatalogRun {
   return {
@@ -77,142 +73,21 @@ beforeEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('Cognito PKCE sign-in', () => {
-  it('builds an S256 authorization request and remembers only the verifier and state', async () => {
-    const url = new URL(await authorizeUrl(CONFIG));
-    expect(url.origin).toBe('https://auth.example.test');
-    expect(url.pathname).toBe('/oauth2/authorize');
-    const p = url.searchParams;
-    expect(p.get('response_type')).toBe('code');
-    expect(p.get('client_id')).toBe('admin-client');
-    expect(p.get('redirect_uri')).toBe(`${window.location.origin}/admin/callback`);
-    expect(p.get('code_challenge_method')).toBe('S256');
-    const stored = JSON.parse(sessionStorage.getItem('onbusiness.admin.pkce') ?? '{}');
-    expect(p.get('state')).toBe(stored.state);
-    expect(p.get('code_challenge')).toBe(await codeChallenge(stored.verifier));
-    expect(stored.verifier.length).toBeGreaterThanOrEqual(43);
-  });
-
-  it('rejects a callback whose state does not match, without calling Cognito', async () => {
-    await authorizeUrl(CONFIG);
-    const fetchMock = vi.fn();
-    vi.stubGlobal('fetch', fetchMock);
-    window.history.replaceState(null, '', '/admin/callback?code=abc&state=forged');
-    render(<App loadConfig={loadConfig} navigate={vi.fn()} />);
-    expect(await screen.findByRole('alert')).toHaveTextContent(/sign-in link is not valid/);
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(window.location.pathname).toBe('/admin/');
-  });
-
-  it('exchanges the code with the verifier and sends only the access token to the API', async () => {
-    const authorize = new URL(await authorizeUrl(CONFIG));
-    const { verifier } = JSON.parse(sessionStorage.getItem('onbusiness.admin.pkce') ?? '{}');
-    const seen: { url: string; body?: string; auth?: string | null }[] = [];
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        if (input instanceof Request) {
-          seen.push({ url: input.url, auth: input.headers.get('Authorization') });
-          if (input.url.endsWith('/v1/admin/me'))
-            return json(200, { username: 'owner', groups: ['admins'] });
-          return json(200, runs(null));
-        }
-        seen.push({ url: String(input), body: String(init?.body) });
-        return json(200, {
-          access_token: 'access-1',
-          id_token: 'id-1',
-          refresh_token: 'refresh-1',
-          expires_in: 3600,
-        });
-      }),
-    );
-    window.history.replaceState(
-      null,
-      '',
-      `/admin/callback?code=the-code&state=${authorize.searchParams.get('state')}`,
-    );
-    render(<App loadConfig={loadConfig} navigate={vi.fn()} />);
-    expect(await screen.findByText('owner')).toBeInTheDocument();
-    expect(await screen.findByTestId('open-tenders')).toHaveTextContent('41,234');
-
-    const token = new URLSearchParams(seen[0]!.body);
-    expect(seen[0]!.url).toBe('https://auth.example.test/oauth2/token');
-    expect(Object.fromEntries(token)).toEqual({
-      client_id: 'admin-client',
-      grant_type: 'authorization_code',
-      code: 'the-code',
-      redirect_uri: `${window.location.origin}/admin/callback`,
-      code_verifier: verifier,
-    });
-    const apiCalls = seen.filter((s) => s.url.includes('/v1/admin/'));
-    expect(apiCalls.length).toBeGreaterThanOrEqual(2);
-    expect(apiCalls.every((s) => s.auth === 'Bearer access-1')).toBe(true);
-    expect(window.location.pathname).toBe('/admin/');
-    expect(window.location.search).toBe('');
-  });
-
-  it('shows a non-admin account no catalog controls', async () => {
-    sessionStorage.setItem(
-      'onbusiness.admin.tokens',
-      JSON.stringify({ accessToken: 'a', refreshToken: null, expiresAt: Date.now() + 3600_000 }),
-    );
-    const fetchMock = vi.fn(async () =>
-      json(403, {
-        error: { code: 'forbidden', message: 'Admin group required.', retryable: false },
-      }),
-    );
-    vi.stubGlobal('fetch', fetchMock);
-    render(<App loadConfig={loadConfig} navigate={vi.fn()} />);
-    expect(await screen.findByText('Not an admin')).toBeInTheDocument();
-    expect(screen.queryByText('Refresh GeM and update index')).toBeNull();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
-  it('refreshes an access token shortly before it expires', async () => {
-    sessionStorage.setItem(
-      'onbusiness.admin.tokens',
-      JSON.stringify({ accessToken: 'old', refreshToken: 'r1', expiresAt: Date.now() + 10_000 }),
-    );
-    const fetchMock = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
-      expect(new URLSearchParams(String(init?.body)).get('grant_type')).toBe('refresh_token');
-      return json(200, { access_token: 'new', expires_in: 3600 });
-    });
-    vi.stubGlobal('fetch', fetchMock);
-    const [a, b] = await Promise.all([accessToken(CONFIG), accessToken(CONFIG)]);
-    expect([a, b]).toEqual(['new', 'new']);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(sessionStorage.getItem('onbusiness.admin.tokens') ?? '{}').refreshToken).toBe(
-      'r1',
-    );
-  });
-
-  it('signs out by revoking the refresh token and going to the hosted logout', async () => {
-    sessionStorage.setItem(
-      'onbusiness.admin.tokens',
-      JSON.stringify({ accessToken: 'a', refreshToken: 'r1', expiresAt: Date.now() + 3600_000 }),
-    );
-    const calls: string[] = [];
+describe('open catalog admin', () => {
+  it('shows the catalog with no sign-in', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
-        if (input instanceof Request) {
-          return input.url.endsWith('/v1/admin/me')
-            ? json(200, { username: 'owner', groups: ['admins'] })
-            : json(200, runs(null));
-        }
-        calls.push(String(input));
-        return new Response(null, { status: 200 });
+        const url = input instanceof Request ? input.url : String(input);
+        if (url.includes('/v1/admin/catalog-runs')) return json(200, runs(null));
+        return json(404, {});
       }),
     );
-    const navigate = vi.fn();
-    render(<App loadConfig={loadConfig} navigate={navigate} />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
-    await waitFor(() => expect(navigate).toHaveBeenCalled());
-    expect(calls).toEqual(['https://auth.example.test/oauth2/revoke']);
-    const logout = new URL(navigate.mock.calls[0]![0] as string);
-    expect(logout.pathname).toBe('/logout');
-    expect(logout.searchParams.get('logout_uri')).toBe(`${window.location.origin}/admin/`);
-    expect(sessionStorage.getItem('onbusiness.admin.tokens')).toBeNull();
+    render(<App />);
+    expect(
+      await screen.findByRole('button', { name: 'Refresh GeM and update index' }),
+    ).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
   });
 });
 

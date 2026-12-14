@@ -41,7 +41,7 @@ def test_admin_pages_have_strict_security_headers(tmp_path: Path) -> None:
             assert '<div id="root">' in response.text
             csp = response.headers["Content-Security-Policy"]
             assert "script-src 'self';" in csp and "unsafe-inline" not in csp.split("style-src")[0]
-            assert "connect-src 'self' https://auth.example.test;" in csp
+            assert "connect-src 'self';" in csp
             assert "frame-ancestors 'none'" in csp
             assert response.headers["X-Frame-Options"] == "DENY"
             assert response.headers["X-Content-Type-Options"] == "nosniff"
