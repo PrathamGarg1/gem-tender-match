@@ -222,6 +222,42 @@ async def test_bot_page_stops_reading(container: Any, gem_state: FakeGemState) -
     assert info.value.code == "bot_page" and info.value.retryable
 
 
+async def test_optional_challenge_keeps_main_and_respects_host_pause(
+    container: Any, gem_state: FakeGemState
+) -> None:
+    links = [
+        add(gem_state, "/upload/blocked", b"<html>Checking your browser</html>", content_type="text/html"),
+        add(gem_state, "/upload/other", b"Additional delivery conditions"),
+    ]
+    add(gem_state, "/showbidDocument/9000001", main_pdf(links))
+    ref = TenderRef(BID, "9000001", None)
+    # Use one download slot so the second file is queued when the first trips the breaker.
+    container.reader._attachment_slots = asyncio.Semaphore(1)
+    result = await container.reader.read(ref, REV, Stages())
+    assert result.main.lines and result.source_incomplete and not result.used_cache
+    assert result.attachments_read == 0 and result.attachments_expected == 2
+    assert [d.error_code for d in result.sources[1:]] == ["bot_page", "circuit_open"]
+    assert gem_state.request_log == [("GET", "/showbidDocument/9000001"), ("GET", "/upload/blocked")]
+    gem_state.request_log.clear()
+    # A fresh mandatory PDF must still back off, even for another job.
+    with pytest.raises(ReadError) as exc:
+        await container.reader.read(TenderRef(BID, "9000002", None), "other", Stages())
+    assert exc.value.code == "circuit_open" and exc.value.retryable
+    assert not gem_state.request_log
+
+
+async def test_main_only_reuse_reports_cache_hit_without_download(
+    container: Any, gem_state: FakeGemState
+) -> None:
+    add(gem_state, "/showbidDocument/9000001", main_pdf([]))
+    ref = TenderRef(BID, "9000001", None)
+    first = await container.reader.read(ref, REV, Stages())
+    gem_state.request_log.clear()
+    second = await container.reader.read(ref, REV, Stages())
+    assert not first.used_cache and second.used_cache
+    assert second.sources == first.sources and not gem_state.request_log
+
+
 async def test_unsafe_links_never_fetched(container: Any, gem_state: FakeGemState) -> None:
     links = [
         "https://evil.example.com/x.pdf",

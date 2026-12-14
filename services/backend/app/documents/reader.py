@@ -421,6 +421,7 @@ class TenderReader:
 
         await stage(ReadState.FETCH_MAIN_PDF)
         main_doc, changed = await self._reuse_file(main_row, "main")
+        reused_main = main_doc is not None
         links: list[tuple[str, int | None]]
         if main_doc is not None:
             assert main_row is not None
@@ -458,7 +459,7 @@ class TenderReader:
             )
             cache = self._cached_files(bid, revision)
 
-        bundle = DocumentBundle(main_pdf_url=main_url, sources=[main_doc])
+        bundle = DocumentBundle(main_pdf_url=main_url, sources=[main_doc], used_cache=reused_main)
         bundle.ocr_incomplete = main_doc.ocr_incomplete
         bundle.attachments_expected = len(links)
         await stage(ReadState.FETCH_ATTACHMENTS)
@@ -478,10 +479,11 @@ class TenderReader:
                     )
                     return doc, used, False
                 except ReadError as exc:
-                    if exc.code not in ("timeout", "document_timeout"):
+                    if exc.code not in ("timeout", "document_timeout", "bot_page", "circuit_open"):
                         raise
-                    # A timed-out optional file must not hold every other bid in the
-                    # batch through the long retry schedule for mandatory documents.
+                    # Keep the mandatory PDF when an optional download stalls or
+                    # the host pauses traffic. The shared circuit stays open and
+                    # incomplete evidence cannot qualify as a strong match.
                     fid = file_id_for(bid, revision, url)
                     doc = SourceDocument(
                         fid, "attachment", position, url, None, None, "failed", [], error_code=exc.code

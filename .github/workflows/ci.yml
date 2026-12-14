@@ -141,27 +141,74 @@ jobs:
         run: |
           make cdk-synth ENV_NAME=prod
           make cdk-synth ENV_NAME=dev
-      - name: Instance scripts
-        run: shellcheck -x infra/cdk/instance/*.sh scripts/deploy/*.sh scripts/local/*.sh
+      - name: Instance, local and CI scripts
+        run: shellcheck -x infra/cdk/instance/*.sh scripts/deploy/*.sh scripts/local/*.sh scripts/ci/*.sh
 
   image:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
-      - name: Build the runtime image (amd64 here; the release build is arm64)
-        run: docker buildx build --load -f services/backend/Dockerfile -t onbusiness-gem:ci .
-      - name: Image starts and reports live
+      - name: Build the runtime image on its native architecture
         run: |
-          docker run -d --name app -p 8000:8000 \
+          docker buildx build --load --platform linux/${{ matrix.arch }} -f services/backend/Dockerfile -t onbusiness-gem:ci .
+          test "$(docker image inspect --format '{{.Architecture}}' onbusiness-gem:ci)" = "${{ matrix.arch }}"
+      - name: Check the isolated API, worker, admin, OCR and embedding model
+        run: |
+          docker run -d --name app --network none \
             --tmpfs /var/lib/onbusiness-gem:uid=10001,gid=10001 \
             -e APP_ENV=local -e OBJECT_STORE=local -e AI_PROVIDER=disabled -e PUSH_PROVIDER=disabled \
             -e LOCAL_OBJECT_STORE_DIR=/var/lib/onbusiness-gem/objects \
             -e JOB_TOKEN_HMAC_SECRET=ci-only-job-token-secret-0123456789 \
             -e REQUEST_HMAC_SECRET=ci-only-request-secret-0123456789 \
             onbusiness-gem:ci
-          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8000/v1/health/live && exit 0; sleep 2; done
-          docker logs app; exit 1
+          trap 'docker logs --tail 80 app' ERR
+          docker exec -i app python - < scripts/ci/check_image.py
+
+  native:
+    if: github.event_name == 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: android
+            runner: ubuntu-24.04
+          - platform: ios
+            runner: macos-26
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 50
+    env:
+      APP_ENV: production
+      API_PUBLIC_URL: https://api.example.invalid
+      API_DOMAIN_NAME: api.example.invalid
+      EXPO_NO_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        if: matrix.platform == 'android'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: pnpm install --frozen-lockfile
+      - run: make ts-build
+      - name: Build and launch the release app on a virtual phone
+        run: bash scripts/ci/${{ matrix.platform }}_smoke.sh
 
   secrets:
     runs-on: ubuntu-24.04

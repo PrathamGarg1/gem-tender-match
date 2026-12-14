@@ -143,7 +143,8 @@ def test_register_stores_only_digest_and_delivers_minimal_push(
     assert job["job_token"] not in message and "osmosis" not in message.lower()
 
     # Delivered links are deleted; the push target is then purged with its SNS endpoint.
-    assert rows(client, "SELECT * FROM job_push_targets") == []
+    # The background thread returns from publish before committing the link deletion.
+    wait_for(lambda: rows(client, "SELECT * FROM job_push_targets") == [])
     client.app.state.container.notifications.purge_expired()
     assert rows(client, "SELECT * FROM push_targets") == [] and sns.endpoints == {}
 
@@ -183,15 +184,21 @@ def test_reconciliation_reuses_updates_and_recreates_endpoints(env: Any) -> None
 
 
 def test_disabled_endpoint_on_delivery_requires_fresh_registration(env: Any) -> None:
-    sns = FakeSns()
+    class DisableBeforeDelivery(FakeSns):
+        def publish(self, endpoint_arn: str, message: str, attributes: dict[str, Any]) -> str:
+            # Reproduce the provider disabling the endpoint *before* this delivery,
+            # even if the worker starts before the registration HTTP response arrives.
+            self.endpoints[endpoint_arn]["Enabled"] = "false"
+            return super().publish(endpoint_arn, message, attributes)
+
+    sns = DisableBeforeDelivery()
     client, _ = env(sns)
     job = start_job(client)
     assert register(client, job).status_code == 200
-    (arn,) = sns.endpoints
-    sns.endpoints[arn]["Enabled"] = "false"
-    wait_for(lambda: ("publish", arn) in sns.calls)
+    wait_for(lambda: any(action == "publish" for action, _ in sns.calls))
     wait_for(lambda: rows(client, "SELECT * FROM push_targets") == [])
-    assert sns.published == [] and arn not in sns.endpoints
+    (arn,) = [value for action, value in sns.calls if action == "publish"]
+    assert ("delete", arn) in sns.calls and sns.published == [] and arn not in sns.endpoints
     state = client.get(f"/v1/analysis-jobs/{job['job_id']}", headers={"X-Job-Token": job["job_token"]})
     assert state.json()["status"] == "batch_ready"
 

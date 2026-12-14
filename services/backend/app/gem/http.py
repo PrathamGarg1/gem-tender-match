@@ -25,8 +25,9 @@ from app.gem.limiter import CircuitOpenError, HostLimiter, LimiterRegistry, Prio
 log = logging.getLogger(__name__)
 
 RETRYABLE_STATUS = {429, 500, 502, 503, 504}
-# GeM asked us to slow down: retried only by job- and run-level back-off, never inline.
-NO_INLINE_RETRY = frozenset({"http_429"})
+# Respect GeM backoff and the shared host circuit. A new inline attempt
+# cannot make progress while requests to the host are suspended.
+NO_INLINE_RETRY = frozenset({"http_429", "circuit_open"})
 BOT_MARKERS = (
     "captcha",
     "access denied",

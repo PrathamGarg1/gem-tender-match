@@ -17,7 +17,7 @@ These captures come from the local browser tests. They use fictional bids, a sim
 
 ## Local evidence
 
-- The complete backend run passed 369 tests with no skips. It exercises real local HTTP, a fake GeM service, model fixtures, document reads, text and OCR, search, authorization, job recovery, SQLite migrations, backups and restore. Coverage was 93% in the local full run. Use the CI run matching the branch commit for current counts.
+- The backend suite exercises real local HTTP, a fake GeM service, model fixtures, document reads, text and OCR, search, authorization, job recovery, SQLite migrations, backups and restore. Coverage was 93% in the local full run. Use the CI run matching the branch commit for current counts.
 - The TypeScript workspace checks include the shared API contract, design tokens, admin, seller app and both CDK stacks. Production and development templates synthesized offline.
 - Eight Chromium journeys covered seller search, shortlist, evidence, privacy, sign-in, admin publishing, pagination, small screens and both themes. The test login and AI responses are simulated.
 - The seller feed and dashboard reported 54 unique demo tenders on the same catalog version. A local synthetic 60,000-listing benchmark with 100 searches measured 29.2 ms median and 32.3 ms p95 using the pinned BGE embedder. These figures exclude mobile network time.
@@ -32,7 +32,11 @@ A separate CSV check found 34 item rows adding to 13,889 units against a printed
 
 ## Cloud verification
 
-The [branch checks](https://github.com/PrathamGarg1/gem-tender-match/actions?query=branch%3Acodex%2Frelease-qa) run against GitHub-hosted runners. Confirm the commit SHA before using the result. The Python job runs unit and integration tests with Tesseract, a pinned embedding model and Litestream. The TypeScript job builds the shared packages and runs both end-to-end tests, including the generated API client, and the eight browser journeys. The image job builds an amd64 image and checks liveness. The target production image uses arm64 and needs a separate release check.
+The [branch checks](https://github.com/PrathamGarg1/gem-tender-match/actions?query=branch%3Acodex%2Frelease-qa) run against GitHub-hosted runners. Confirm the commit SHA before using the result.
+
+- Python runs unit and integration tests with Tesseract, a pinned embedding model and Litestream. TypeScript builds the shared packages, runs both end-to-end tests including the generated API client, then checks the eight browser journeys.
+- The image jobs build on amd64 and the production arm64 architecture. Each container runs without external networking and checks API startup, readiness before a catalog exists, worker status, admin assets, OCR languages and an actual local query embedding.
+- Pushes also build Android and iOS for virtual phones with an offline API address. Android uses a temporary signing key, verifies both APK and AAB signatures, then opens home and a settings deep link. The iOS simulator checks the rendered search screen. Neither job uses production credentials or uploads binaries. The store signing, real API and push checks below remain separate.
 
 ## Before release
 

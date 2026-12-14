@@ -164,11 +164,10 @@ export default function Settings() {
             : 'You do not need an account. Your searches, preferences and analysis keys are saved in secure storage on this phone.'}
         </AppText>
         <AppText variant="callout">
-          When you search, the words you type are sent to our server to find matching tenders and
-          are not saved or logged. When you ask for best matches, your preferences are sent for
-          ranking to Amazon Bedrock in the United States (us-east-1). Your answers are not stored in
-          the server database. The server can reuse the ranking in memory for five minutes if you
-          reconnect.
+          Our server uses your search to find tenders. When you confirm a shortlist, it sends your
+          search, answers and short tender summaries to Amazon Bedrock in the United States
+          (us-east-1) for ranking. The app server does not save your search or answers in its
+          database or logs. It can reuse the ranking in memory for five minutes if you reconnect.
         </AppText>
         <AppText variant="callout">
           If you allow notifications, your phone&apos;s notification address is kept in protected
