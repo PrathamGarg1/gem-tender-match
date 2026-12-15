@@ -101,6 +101,23 @@ it('shares rapid taps and replays the same idempotency key after the response is
   expect(api.search).toHaveBeenCalledTimes(3);
 });
 
+it('resumes the original draft but never attaches an old one to a new publication', async () => {
+  const api = installApi();
+  const second = searchResponse(5, true);
+  second.catalog_version = 4;
+  second.analysis_job!.job_id = '88888888-9999-4444-aaaa-111111111111';
+  api.search.mockResolvedValueOnce(searchResponse(3, true)).mockResolvedValueOnce(second);
+  const original = await prepareShortlist(api, 'RO', 3);
+  expect(await prepareShortlist(api, 'RO')).toEqual(original);
+  expect(await prepareShortlist(api, 'RO', 3)).toEqual(original);
+  const next = await prepareShortlist(api, 'RO', 4);
+  expect(next.jobId).toBe(second.analysis_job!.job_id);
+  expect(next.catalogVersion).toBe(4);
+  expect(await prepareShortlist(api, 'RO', 4)).toEqual(next);
+  expect(api.search).toHaveBeenCalledTimes(2);
+  expect(api.rank).not.toHaveBeenCalled();
+});
+
 it('cannot rank an unsubmitted draft through a direct link', async () => {
   const api = installApi();
   api.search.mockResolvedValue(searchResponse(50, true));

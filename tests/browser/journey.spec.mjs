@@ -20,6 +20,10 @@ test.beforeEach(async ({ page }) => {
   page.on('console', (msg) => {
     if (msg.type() === 'error') issues.push(msg.text().slice(0, 180));
   });
+  page.on('response', (response) => {
+    if (response.status() >= 400)
+      issues.push(response.status() + ' ' + new URL(response.url()).pathname);
+  });
   page.on('request', (req) => {
     const url = new URL(req.url());
     if (['http:', 'https:'].includes(url.protocol) && url.hostname !== '127.0.0.1')
@@ -83,7 +87,7 @@ test('Seller searches, checks documents while answering, gets five matches and v
   await expect(button(page, 'Sort by closing soon')).toBeVisible();
   await page.getByTestId('search-input').fill('RO plant');
   await page.getByTestId('search-submit').click();
-  await expect(page.getByTestId('results-count')).toContainText('Top 50 matches');
+  await expect(page.getByTestId('results-count')).toContainText('50 results ranked');
   await expect(button(page, /^Result 1\./)).toContainText('Reverse Osmosis');
   await shot(page, 'seller-search');
   expect(searches).toEqual([{ query: 'RO plant', limit: 50, start_analysis: false }]);
@@ -170,6 +174,76 @@ for (const [width, height, mode] of [
     await shot(page, 'results-' + width);
   });
 }
+
+test('A deadline passes offline and reconnecting refills the same catalog safely', async ({
+  page,
+  context,
+}) => {
+  await page.clock.install();
+  const searches = [];
+  await page.route('**/v1/search', async (route) => {
+    searches.push(route.request().postDataJSON());
+    const response = await route.fetch();
+    const json = await response.json();
+    if (searches.length === 1) {
+      json.candidates = [
+        { ...json.candidates[0], end_at: new Date(Date.now() + 30000).toISOString() },
+      ];
+    }
+    await route.fulfill({ response, json });
+  });
+  await page.goto('/results?q=RO%20plant');
+  await expect(page.getByTestId('results-count')).toContainText('1 result ranked');
+  await context.setOffline(true);
+  await expect(page.getByTestId('offline-banner')).toBeVisible();
+  await expect(page.getByTestId('find-best')).toBeDisabled();
+  await page.clock.fastForward(35000);
+  await expect(page.getByTestId('find-best')).toHaveCount(0);
+  expect(searches).toHaveLength(1);
+  await context.setOffline(false);
+  await expect(page.getByTestId('results-count')).toContainText('50 results ranked');
+  await expect(page.getByTestId('find-best')).toBeEnabled();
+  expect(searches).toEqual(Array(2).fill({ query: 'RO plant', limit: 50, start_analysis: false }));
+});
+
+test('Publishing in admin refreshes an open seller search without starting document jobs', async ({
+  page,
+  context,
+}) => {
+  const searches = [];
+  page.on('request', (request) => {
+    if (request.url().endsWith('/v1/search')) searches.push(request.postDataJSON());
+    if (request.url().includes('/v1/analysis-jobs/')) issues.push('Unexpected analysis request');
+  });
+  await page.clock.install();
+  const search = () => page.waitForResponse((r) => r.url().endsWith('/v1/search') && r.ok());
+  const first = search();
+  await page.goto('/results?q=RO%20plant');
+  const original = await (await first).json();
+  await expect(page.getByTestId('results-count')).toBeVisible();
+  const admin = await context.newPage();
+  await admin.goto('/admin/');
+  await expect(admin.getByText('v' + original.catalog_version, { exact: true })).toBeVisible();
+  await button(admin, 'Refresh GeM and update index').click();
+  const published = admin.getByText('v' + (original.catalog_version + 1), { exact: true });
+  const failed = admin.getByTestId('run-state').filter({ hasText: /Failed|Interrupted/ });
+  await expect(published.or(failed)).toBeVisible({ timeout: 60000 });
+  await expect(admin.getByTestId('run-state')).toHaveText(/Succeeded/);
+  await expect(published).toBeVisible();
+  const next = search();
+  await admin.close();
+  await page.bringToFront();
+  await page.clock.fastForward(61000);
+  const updated = await (await next).json();
+  expect(updated.catalog_version).toBe(original.catalog_version + 1);
+  expect(updated.analysis_job).toBeNull();
+  await expect(page.getByTestId('find-best')).toBeEnabled();
+  // An unchanged catalog requires only the lightweight feed version check.
+  const probe = page.waitForResponse((r) => r.url().includes('/v1/tenders?limit=1'));
+  await page.clock.fastForward(61000);
+  await probe;
+  expect(searches).toEqual(Array(2).fill({ query: 'RO plant', limit: 50, start_analysis: false }));
+});
 
 test('Admin checks PKCE, bearer-only access and sign-out using an isolated hosted-login fixture', async ({
   page,

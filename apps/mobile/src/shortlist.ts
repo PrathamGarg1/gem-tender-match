@@ -7,6 +7,7 @@ import { listJobs, saveJob, type StoredJob } from './storage';
 interface Attempt {
   api: Api;
   query: string;
+  catalogVersion?: number;
   key: string;
   started: number;
   promise?: Promise<StoredJob>;
@@ -25,7 +26,7 @@ export function finishShortlist(query: string) {
 async function begin(attempt: Attempt): Promise<StoredJob> {
   const { query, api, key } = attempt;
   const stillCurrent = () => attempts.get(query) === attempt;
-  const existing = await findDraft(query);
+  const existing = await findDraft(query, attempt.catalogVersion);
   if (!stillCurrent()) throw new Error('Analysis cleared');
   if (existing) return existing;
   const response = await api.search({ query, limit: 50, start_analysis: true }, key);
@@ -36,6 +37,7 @@ async function begin(attempt: Attempt): Promise<StoredJob> {
     jobId: job.job_id,
     token: job.job_token,
     query,
+    catalogVersion: response.catalog_version,
     awaitingPreferences: true,
     createdAt: new Date(attempt.started).toISOString(),
     expiresAt: new Date(attempt.started + lifetime).toISOString(),
@@ -45,17 +47,24 @@ async function begin(attempt: Attempt): Promise<StoredJob> {
   return stored;
 }
 
-async function findDraft(query: string) {
+async function findDraft(query: string, catalogVersion?: number) {
   return (await listJobs()).find(
     (job) =>
       job.awaitingPreferences &&
       job.query === query &&
+      // Resume links intentionally keep their original draft. A fresh shortlist
+      // started from the results page must cover at least that publication.
+      (catalogVersion === undefined || (job.catalogVersion ?? -1) >= catalogVersion) &&
       job.expiresAt &&
       Date.parse(job.expiresAt) > Date.now(),
   );
 }
 
-export function prepareShortlist(api: Api, query: string): Promise<StoredJob> {
+export function prepareShortlist(
+  api: Api,
+  query: string,
+  catalogVersion?: number,
+): Promise<StoredJob> {
   const now = Date.now();
   for (const [id, attempt] of attempts) {
     if (attempt.api !== api || now - attempt.started >= lifetime) attempts.delete(id);
@@ -63,6 +72,7 @@ export function prepareShortlist(api: Api, query: string): Promise<StoredJob> {
   const attempt: Attempt = attempts.get(query) ?? {
     api,
     query,
+    catalogVersion,
     key: Crypto.randomUUID(),
     started: now,
   };
@@ -92,8 +102,8 @@ export function prepareShortlist(api: Api, query: string): Promise<StoredJob> {
 }
 
 // The form only observes a read already requested by tapping the shortlist action.
-export function pendingShortlist(api: Api, query: string) {
+export function pendingShortlist(api: Api, query: string, catalogVersion?: number) {
   if (!query) return undefined;
   const pending = attempts.get(query);
-  return (pending?.api === api ? pending.promise : undefined) ?? findDraft(query);
+  return (pending?.api === api ? pending.promise : undefined) ?? findDraft(query, catalogVersion);
 }

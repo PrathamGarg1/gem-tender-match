@@ -9,6 +9,28 @@ export type TenderFeedResponse = Schemas['TenderFeedResponse'];
 export type SearchRequest = Schemas['SearchRequest'];
 export type SearchResponse = Schemas['SearchResponse'];
 export type SearchCandidate = Schemas['SearchCandidate'];
+
+/** A listing may close while a page is open, even without a catalog publication. */
+export function openListings<T extends { end_at: string | null; is_open?: boolean }>(
+  rows: readonly T[],
+  now = Date.now(),
+) {
+  let nextClose = Infinity;
+  let expired = false;
+  const items = rows.filter((row) => {
+    if (row.is_open === false) return false;
+    const end = row.end_at ? Date.parse(row.end_at) : NaN;
+    if (!Number.isFinite(end)) return true;
+    if (end <= now) {
+      expired = true;
+      return false;
+    }
+    nextClose = Math.min(nextClose, end);
+    return true;
+  });
+  return { items, nextClose, expired };
+}
+
 export type TenderDetail = Schemas['TenderDetail'];
 export type TenderReadStatus = Schemas['TenderReadStatus'];
 export type APIError = Schemas['APIError'];

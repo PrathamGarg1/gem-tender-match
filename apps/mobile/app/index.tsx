@@ -21,6 +21,7 @@ import { AppButton, AppText, Banner, Skeleton } from '../src/components/ui';
 import { relativeCatalogTime, tenderHref } from '../src/format';
 import { latestJob, loadRecentSearches, type StoredJob } from '../src/storage';
 import { useTheme } from '../src/theme';
+import { useOpenListings } from '../src/useOpenListings';
 
 type Order = 'closing_soon' | 'newest';
 const EXAMPLES = ['RO plant', 'Solar lights', 'CCTV', 'UPS'];
@@ -37,8 +38,8 @@ export default function Home() {
   const [refreshedAt, setRefreshedAt] = useState<string | null>(null);
   const [phase, setPhase] = useState<'loading' | 'refresh' | 'more' | 'idle'>('loading');
   const [error, setError] = useState<string | null>(null);
-  const cursor = useRef<string | null>(null);
-  const version = useRef<number | null>(null);
+  const cursor = useRef<{ value: string; version: number } | null>(null);
+  const [version, setVersion] = useState<number | null>(null);
   const request = useRef(0);
   const pending = useRef(false);
   const [focused, setFocused] = useState(false);
@@ -53,15 +54,17 @@ export default function Home() {
       setPhase(mode);
       if (mode === 'loading') {
         setItems([]);
+        setVersion(null);
         setRefreshedAt(null);
         cursor.current = null;
       }
       const params = { limit: 30, sort: order };
       try {
-        let page = await api.feed({ ...params, cursor: more ? cursor.current : null });
+        const next = more ? cursor.current : null;
+        let page = await api.feed({ ...params, cursor: next?.value ?? null });
         if (identity !== request.current) return;
         // Never mix pages from different catalog versions after an admin refresh.
-        const append = more && version.current === page.catalog_version;
+        const append = more && next?.version === page.catalog_version;
         if (more && !append) page = await api.feed({ ...params, cursor: null });
         if (identity !== request.current) return;
         setItems((prev) =>
@@ -71,8 +74,10 @@ export default function Home() {
             ).values(),
           ),
         );
-        version.current = page.catalog_version;
-        cursor.current = page.next_cursor;
+        setVersion(page.catalog_version);
+        cursor.current = page.next_cursor
+          ? { value: page.next_cursor, version: page.catalog_version }
+          : null;
         setRefreshedAt(page.last_refreshed_at);
       } catch (e) {
         if (identity === request.current)
@@ -86,6 +91,8 @@ export default function Home() {
     },
     [api, order],
   );
+  const refreshFeed = useCallback(() => load('refresh'), [load]);
+  const openItems = useOpenListings(items, version, phase !== 'idle', refreshFeed);
 
   useEffect(() => {
     void load('loading');
@@ -114,7 +121,6 @@ export default function Home() {
       const sub = AppState.addEventListener('change', (state) => {
         if (state === 'active') {
           refreshDevice();
-          void load('refresh');
         }
       });
       return () => {
@@ -122,7 +128,7 @@ export default function Home() {
         setFocused(false);
         sub.remove();
       };
-    }, [load]),
+    }, []),
   );
 
   const submit = (text: string) => {
@@ -395,7 +401,7 @@ export default function Home() {
       {focused ? <StatusBar style="light" /> : null}
       <FlatList
         testID="feed-list"
-        data={items}
+        data={openItems}
         keyExtractor={(t) => t.bid_number}
         renderItem={({ item }) => (
           <TenderRow tender={item} onPress={openTender} showStatus={false} />

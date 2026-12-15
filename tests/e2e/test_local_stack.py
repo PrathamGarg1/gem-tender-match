@@ -178,6 +178,17 @@ def test_seller_journey_over_http(stack: Stack, caplog: pytest.LogCaptureFixture
     # Seller: search, then analysis of the first batch with a push registration.
     plain = s.http.post("/v1/search", json={"query": "solar street light", "limit": 5}).json()
     assert all("Solar" in c["title"] for c in plain["candidates"])
+    for shortcut, expected in [
+        ("RO plant", "Osmosis"),
+        ("Solar lights", "Solar"),
+        ("CCTV", "CCTV"),
+        ("UPS", "UPS"),
+    ]:
+        browse = s.http.post(
+            "/v1/search", json={"query": shortcut, "limit": 50, "start_analysis": False}
+        ).json()
+        assert expected in browse["candidates"][0]["title"]
+        assert browse["analysis_job"] is None
 
     started = s.http.post(
         "/v1/search",

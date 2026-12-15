@@ -15,6 +15,12 @@ The app is built with Expo and React Native. It shares the typed API client and 
 
 The phone polls every two seconds in the foreground during processing. It backs off on network errors, honours server retry delays and checks again after backgrounding. The worker can continue reading after the app closes. A completed list in memory is checked for closed or revised bids without requesting a fresh ranking. If the app process is restarted the saved job can be opened with its original answers until it expires. See [data retention](privacy.md).
 
+## Catalog updates
+
+Home and Results check the catalog version when the screen regains focus, on reconnect and once per minute while visible. An unchanged version normally needs only one feed row. A new publication refreshes the current search or restarts the feed at page one. Pages from different versions never get combined.
+
+Both apps hide listings when their deadlines pass. If this happens offline, the phone refills the list after reconnecting, even when the version stayed the same. Automatic refreshes never start document analysis. A new shortlist uses the current publication. Resuming a saved job keeps its original selection.
+
 ## Configuration
 
 `app.config.ts` reads these build-time variables (EAS profile `env` or shell):

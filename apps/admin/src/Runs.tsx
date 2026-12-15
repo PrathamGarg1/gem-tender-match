@@ -22,6 +22,11 @@ const PHASES: Record<string, string> = {
 };
 
 const STEPS = ['Read GeM', 'Prepare search', 'Build index', 'Publish'];
+const INDEX_ERRORS: Record<string, string> = {
+  index_storage_full: 'Index storage is full. Free up space before resuming.',
+  index_write_failed: 'Could not save the index. Check storage access before resuming.',
+  internal_error: 'The index could not be built. Review the server logs before resuming.',
+};
 const STAGE: Record<string, number> = {
   walk: 0,
   walk_retrying: 0,
@@ -63,7 +68,11 @@ function RunFacts({ run }: { run: CatalogRun }) {
         <span data-testid="run-state" role="status">
           <State run={run} />
           {isActive(run) ? `: ${PHASES[run.phase] ?? run.phase}` : ''}
-          {run.error_code ? ` (${run.error_code})` : ''}
+          {run.error_code
+            ? run.phase === 'build_index' && Object.hasOwn(INDEX_ERRORS, run.error_code)
+              ? ' · ' + INDEX_ERRORS[run.error_code]
+              : ` (${run.error_code})`
+            : ''}
         </span>
         <span>
           GeM page <strong data-testid="run-page">{pages(run)}</strong>

@@ -18,6 +18,7 @@ export interface StoredJob {
   jobId: string;
   token: string;
   query: string;
+  catalogVersion?: number;
   createdAt: string;
   expiresAt: string | null;
   preferences?: LocalSellerPreferences;

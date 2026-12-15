@@ -36,8 +36,10 @@ export default function Preferences() {
   const api = useApi();
   const router = useRouter();
   const { spacing, colors } = useTheme();
-  const params = useLocalSearchParams<{ q?: string }>();
+  const params = useLocalSearchParams<{ q?: string; v?: string }>();
   const query = typeof params.q === 'string' ? params.q.trim() : '';
+  const version =
+    typeof params.v === 'string' && /^\d{1,12}$/.test(params.v) ? Number(params.v) : undefined;
   const [prefs, setPrefs] = useState<LocalSellerPreferences | null>(null);
   const [emd, setEmd] = useState('');
   const [turnover, setTurnover] = useState('');
@@ -69,7 +71,7 @@ export default function Preferences() {
       .catch(() => {
         if (active) setFailedLoad(true);
       });
-    const pending = pendingShortlist(api, query);
+    const pending = pendingShortlist(api, query, version);
     if (pending)
       void pending.then(
         (job) => {
@@ -83,7 +85,7 @@ export default function Preferences() {
       live.current = false;
       active = false;
     };
-  }, [api, query, loadAttempt]);
+  }, [api, query, version, loadAttempt]);
 
   if (failedLoad)
     return (
@@ -128,7 +130,7 @@ export default function Preferences() {
         router.canGoBack() ? router.back() : router.replace('/');
         return;
       }
-      const job = await prepareShortlist(api, query);
+      const job = await prepareShortlist(api, query, version);
       if (!live.current) return;
       await saveJob({
         ...job,

@@ -1,6 +1,28 @@
 import { describe, expect, it } from 'vitest';
 import openapi from '../openapi.json';
-import { ApiClientError, createApi } from './index';
+import { ApiClientError, createApi, openListings } from './index';
+
+it('uses the same open cutoff for feed and search rows and keeps undated tenders', () => {
+  const now = Date.parse('2030-01-01T12:00:00+05:30');
+  const rows = [
+    { end_at: '2030-01-01T06:30:00Z' },
+    { end_at: '2030-01-01T06:30:01Z', is_open: false },
+    { end_at: null },
+    { end_at: '2030-01-01T06:31:00Z' },
+    { end_at: '2030-01-01T12:00:02+05:30' },
+  ];
+  expect(openListings(rows.slice(1), now).expired).toBe(false);
+  expect(openListings(rows, now)).toEqual({
+    items: rows.slice(2),
+    nextClose: now + 2000,
+    expired: true,
+  });
+  expect(openListings(rows, now + 60000)).toEqual({
+    items: [rows[2]],
+    nextClose: Infinity,
+    expired: true,
+  });
+});
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {

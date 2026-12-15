@@ -12,6 +12,7 @@ download tender PDFs or call Bedrock.
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import logging
 import math
@@ -625,10 +626,18 @@ class CatalogService:
             "built_at": iso(utcnow()),
         }
         prefix = f"search-index/{version}"
-        self.c.objects.put_bytes(
-            f"{prefix}/vectors.npz", snapshot_to_npz(snapshot), "application/octet-stream"
-        )
-        self.c.objects.put_bytes(f"{prefix}/manifest.json", json.dumps(manifest).encode(), "application/json")
+        data = snapshot_to_npz(snapshot)
+        try:
+            self.c.objects.put_bytes(f"{prefix}/vectors.npz", data, "application/octet-stream")
+            self.c.objects.put_bytes(
+                f"{prefix}/manifest.json", json.dumps(manifest).encode(), "application/json"
+            )
+        except Exception as exc:
+            # Keep the previous version live. A resume rewrites both files before publishing.
+            full = isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT)
+            code = "index_storage_full" if full else "index_write_failed"
+            log.error("index write failed", extra={"run_id": run_id, "error_type": type(exc).__name__})
+            raise FetchError(code, retryable=False) from exc
         self._update(run_id, target_catalog_version=version, phase="commit")
         return snapshot
 

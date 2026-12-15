@@ -147,6 +147,39 @@ def test_failed_run_keeps_old_index(client: TestClient, gem_state: FakeGemState)
     assert search(client, "UPS") == before
 
 
+def test_partial_index_write_keeps_published_search_and_resumes_without_refetch(
+    client: TestClient, gem_state: FakeGemState, monkeypatch: Any
+) -> None:
+    import errno
+
+    seed(gem_state, 10)
+    assert wait(client, start(client)["run_id"])["status"] == "succeeded"
+    before = search(client, "UPS")
+    gem_state.docs.append(make_doc(500, "Online UPS 20 KVA", "UPS"))
+    objects = client.app.state.container.objects
+    put = objects.put_bytes
+
+    def fail_manifest(key: str, data: bytes, content_type: str) -> None:
+        if key.endswith("manifest.json"):
+            raise OSError(errno.ENOSPC, "private storage path")
+        put(key, data, content_type)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(objects, "put_bytes", fail_manifest)
+        run = wait(client, start(client)["run_id"])
+    assert run["status"] == "failed" and run["error_code"] == "index_storage_full"
+    assert run["resumable"] and "private storage path" not in str(run)
+    assert client.get("/v1/tenders").json()["catalog_version"] == 1
+    assert search(client, "UPS") == before
+    reads = len(gem_state.request_log)
+    run_id = run["run_id"]
+    assert client.post(f"/v1/admin/catalog-runs/{run_id}/resume", headers=AUTH).status_code == 202
+    assert wait(client, run_id)["status"] == "succeeded"
+    assert len(gem_state.request_log) == reads
+    assert client.get("/v1/tenders").json()["catalog_version"] == 2
+    assert any(item["title"] == "Online UPS 20 KVA" for item in search(client, "UPS"))
+
+
 def test_transient_errors_retry_then_succeed(client: TestClient, gem_state: FakeGemState) -> None:
     seed(gem_state, 15)
     gem_state.fail_list_pages = {2: 4}  # exceeds inline retries; recovered by run-level retries

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshControl, FlatList, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useNetInfo } from '@react-native-community/netinfo';
 import { ApiClientError, type SearchResponse } from '@onbusiness/api-client';
 import { friendlyError } from '@onbusiness/shared-types';
 import { useApi } from '../src/api';
@@ -12,9 +13,11 @@ import { tenderHref } from '../src/format';
 import { addRecentSearch } from '../src/storage';
 import { prepareShortlist } from '../src/shortlist';
 import { useTheme } from '../src/theme';
+import { useOpenListings } from '../src/useOpenListings';
 
 export default function Results() {
   const api = useApi();
+  const offline = useNetInfo().isConnected === false;
   const router = useRouter();
   const { colors, spacing } = useTheme();
   const params = useLocalSearchParams<{ q?: string }>();
@@ -24,27 +27,31 @@ export default function Results() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const generation = useRef(0);
-  const run = useCallback(async () => {
-    if (!valid) {
-      setLoading(false);
-      return;
-    }
-    const id = ++generation.current;
-    setLoading(true);
-    setError(null);
-    try {
-      const response = await api.search({ query, limit: 50, start_analysis: false });
-      if (id !== generation.current) return;
-      setResult(response);
-      // Storage problems must not hide successful results.
-      if (response.candidates.length) void addRecentSearch(query).catch(() => undefined);
-    } catch (e) {
-      if (id === generation.current)
-        setError(friendlyError(e instanceof ApiClientError ? e.code : undefined));
-    } finally {
-      if (id === generation.current) setLoading(false);
-    }
-  }, [api, query, valid]);
+  const run = useCallback(
+    async (remember = true) => {
+      if (!valid) {
+        setLoading(false);
+        return;
+      }
+      const id = ++generation.current;
+      setLoading(true);
+      setError(null);
+      try {
+        const response = await api.search({ query, limit: 50, start_analysis: false });
+        if (id !== generation.current) return;
+        setResult(response);
+        // Storage problems must not hide successful results.
+        if (remember && response.candidates.length)
+          void addRecentSearch(query).catch(() => undefined);
+      } catch (e) {
+        if (id === generation.current)
+          setError(friendlyError(e instanceof ApiClientError ? e.code : undefined));
+      } finally {
+        if (id === generation.current) setLoading(false);
+      }
+    },
+    [api, query, valid],
+  );
 
   useEffect(() => {
     setResult(null);
@@ -56,10 +63,20 @@ export default function Results() {
   }, [run]);
 
   const openTender = useCallback((bid: string) => router.push(tenderHref(bid)), [router]);
-  const candidates = result?.candidates ?? [];
+  const refreshResults = useCallback(() => run(false), [run]);
+  const candidates = useOpenListings(
+    result?.candidates ?? [],
+    result?.catalog_version ?? null,
+    loading || !valid,
+    refreshResults,
+  );
   const personalize = () => {
-    void prepareShortlist(api, query).catch(() => undefined);
-    router.push({ pathname: '/preferences', params: { q: query } });
+    if (!result || loading || error || offline) return;
+    void prepareShortlist(api, query, result.catalog_version).catch(() => undefined);
+    router.push({
+      pathname: '/preferences',
+      params: { q: query, v: String(result.catalog_version) },
+    });
   };
 
   return (
@@ -86,10 +103,9 @@ export default function Results() {
             </AppText>
             {result && candidates.length ? (
               <AppText variant="callout" tone="secondary" testID="results-count">
-                {'Top ' +
-                  candidates.length +
-                  (candidates.length === 1 ? ' match' : ' matches') +
-                  ' by title and category'}
+                {candidates.length +
+                  (candidates.length === 1 ? ' result' : ' results') +
+                  ' ranked by title and category'}
               </AppText>
             ) : null}
             <OfflineBanner />
@@ -152,6 +168,7 @@ export default function Results() {
               icon="sparkles-outline"
               label="Find my best matches"
               accessibilityHint="Starts reading documents and opens your preferences"
+              disabled={loading || !!error || offline}
               onPress={personalize}
             />
           </View>

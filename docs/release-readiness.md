@@ -1,6 +1,6 @@
 # Release readiness
 
-Review date 14 December 2026. **Release candidate. Production acceptance is pending.**
+Review date 15 December 2026. **Release candidate. Production acceptance is pending.**
 
 ## Preview on a phone
 
@@ -19,7 +19,7 @@ These captures come from the local browser tests. They use fictional bids, a sim
 
 - The backend suite exercises real local HTTP, a fake GeM service, model fixtures, document reads, text and OCR, search, authorization, job recovery, SQLite migrations, backups and restore. Coverage was 93% in the local full run. Use the CI run matching the branch commit for current counts.
 - The TypeScript workspace checks include the shared API contract, design tokens, admin, seller app and both CDK stacks. Production and development templates synthesized offline.
-- Eight Chromium journeys covered seller search, shortlist, evidence, privacy, sign-in, admin publishing, pagination, small screens and both themes. The test login and AI responses are simulated.
+- Ten Chromium journeys cover seller search, shortlist, evidence, privacy, sign-in, admin publishing, pagination, small screens and both themes. One publishes in a second tab while the seller keeps a search open. Another advances past a closing time offline and checks that reconnecting refills the list. Both check that automatic updates leave document analysis off. The test login and AI responses are simulated.
 - The seller feed and dashboard reported 54 unique demo tenders on the same catalog version. A local synthetic 60,000-listing benchmark with 100 searches measured 29.2 ms median and 32.3 ms p95 using the pinned BGE embedder. These figures exclude mobile network time.
 - Expo Doctor passed 20 checks. Android and iOS JavaScript exports and generated project settings were checked. This does not establish signed installation, device notification delivery or associated-link routing.
 - Local production dependency audits reported no known findings in the checked versions.
@@ -34,7 +34,7 @@ A separate CSV check found 34 item rows adding to 13,889 units against a printed
 
 The [branch checks](https://github.com/PrathamGarg1/gem-tender-match/actions?query=branch%3Acodex%2Frelease-qa) run against GitHub-hosted runners. Confirm the commit SHA before using the result.
 
-- Python runs unit and integration tests with Tesseract, a pinned embedding model and Litestream. TypeScript builds the shared packages, runs both end-to-end tests including the generated API client, then checks the eight browser journeys.
+- Python runs unit and integration tests with Tesseract, a pinned embedding model and Litestream. TypeScript builds the shared packages, runs both end-to-end tests including the generated API client, then checks the browser journeys.
 - The image jobs build on amd64 and the production arm64 architecture. Each container runs without external networking and checks API startup, readiness before a catalog exists, worker status, admin assets, OCR languages and an actual local query embedding.
 - Pushes also build Android and iOS for virtual phones with an offline API address. Android uses a temporary signing key, verifies both APK and AAB signatures, then opens home and a settings deep link. The iOS simulator checks the rendered search screen. Neither job uses production credentials or uploads binaries. The store signing, real API and push checks below remain separate.
 

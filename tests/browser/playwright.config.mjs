@@ -25,6 +25,8 @@ export default defineConfig({
   },
   webServer: {
     cwd: root,
+    // Keep sanitized server errors visible when a publication or job fails.
+    stdout: 'pipe',
     command: 'bash scripts/local/run_local.sh',
     env: {
       API_PORT: port,
@@ -32,6 +34,7 @@ export default defineConfig({
       GEM_PORT: '8191',
       SELLER_PREVIEW: '1',
       PLAYWRIGHT_FIXTURES: '1',
+      LOG_LEVEL: 'WARNING',
       DEMO_PER_FAMILY: '9',
       CI: '1',
       EXPO_NO_TELEMETRY: '1',

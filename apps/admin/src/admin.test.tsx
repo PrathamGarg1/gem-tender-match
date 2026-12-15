@@ -332,6 +332,20 @@ describe('catalog screen', () => {
     expect(screen.getByRole('button', { name: 'Refresh GeM and update index' })).toBeEnabled();
   });
 
+  it('explains how to recover when the index could not be saved', async () => {
+    const failed = run({
+      status: 'failed',
+      phase: 'build_index',
+      error_code: 'index_storage_full',
+      resumable: true,
+    });
+    render(<Catalog api={asApi(fakeApi(runs(null, [failed])))} />);
+    expect(await screen.findByTestId('run-state')).toHaveTextContent(
+      'Free up space before resuming.',
+    );
+    expect(screen.getByRole('button', { name: /^Resume refresh started/ })).toBeEnabled();
+  });
+
   it('resumes an interrupted run from its checkpoint', async () => {
     const interrupted = run({ run_id: 'run-0', status: 'interrupted', resumable: true, page: 18 });
     const api = fakeApi(runs(null, [interrupted]));
@@ -441,7 +455,10 @@ describe('dashboard synchronization', () => {
         if (input.url.endsWith('/v1/search'))
           return json(200, {
             catalog_version: 7,
-            candidates: [{ bid_number: 'GEM/1', title: 'CCTV camera' }],
+            candidates: [
+              { bid_number: 'GEM/1', title: 'CCTV camera' },
+              { bid_number: 'GEM/2', title: 'Closed item', end_at: '2020-01-01T10:00:00Z' },
+            ],
           });
         return json(200, { catalog_version: 7, items: [], next_cursor: null });
       }),
@@ -451,6 +468,7 @@ describe('dashboard synchronization', () => {
     await userEvent.type(await screen.findByRole('searchbox'), 'CCTV');
     await userEvent.click(screen.getByRole('button', { name: 'Search' }));
     expect(await screen.findByText('CCTV camera')).toBeInTheDocument();
+    expect(screen.queryByText('Closed item')).not.toBeInTheDocument();
     expect(publicCalls.every((request) => !request.headers.has('Authorization'))).toBe(true);
     expect(await publicCalls.at(-1)!.json()).toEqual({
       query: 'CCTV',

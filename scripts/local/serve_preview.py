@@ -39,8 +39,10 @@ def main() -> None:
     def index() -> FileResponse:
         return FileResponse(dist / "index.html", headers={"Cache-Control": "no-store"})
 
+    # NetInfo checks reachability with HEAD / on the web. Serve the same
+    # headers as GET so a working preview never reports a false outage.
     for path in ("/", "/results", "/preferences", "/settings", "/tender/{bid:path}"):
-        app.add_api_route(path, index, include_in_schema=False)
+        app.add_api_route(path, index, methods=["GET", "HEAD"], include_in_schema=False)
     app.mount("/", StaticFiles(directory=dist))
     # Browser preview URLs may contain the local test query.
     uvicorn.run(app, host=os.environ["API_HOST"], port=int(os.environ["API_PORT"]), access_log=False)

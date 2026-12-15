@@ -15,7 +15,7 @@ FAMILIES: list[tuple[str, str, str]] = [
     ("Reverse Osmosis Plant 500 LPH", "Water Purification Plant", "Reverse Osmosis Plant (Q2)"),
     ("Solar LED Street Light 12W", "Solar Street Lighting System", "Solar Street Light (Q3)"),
     ("CCTV Camera Surveillance System", "Surveillance Camera", "CCTV Camera (Q2)"),
-    ("Desktop Computer Intel i5", "Desktop Computers", "Desktop Computers (Q2)"),
+    ("Online UPS 5 KVA with battery", "Uninterruptible Power Supply", "Online UPS (Q2)"),
     ("Office Chair High Back Revolving", "Office Furniture", "Office Chair (Q2)"),
     ("Water Cooler with Purifier 150 L", "Water Cooler", "Water Cooler (Q2)"),
 ]

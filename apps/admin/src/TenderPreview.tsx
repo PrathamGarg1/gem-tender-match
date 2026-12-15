@@ -1,5 +1,10 @@
 import { useEffect, useState, useRef } from 'react';
-import type { Api, SearchCandidate, TenderFeedResponse } from '@onbusiness/api-client';
+import {
+  openListings,
+  type Api,
+  type SearchCandidate,
+  type TenderFeedResponse,
+} from '@onbusiness/api-client';
 import { formatIst, message } from './catalogState';
 import { Icon } from './Icon';
 
@@ -30,6 +35,15 @@ export function TenderPreview({ api, version }: { api: Api; version: number }) {
   const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState('');
   const cursor = pages.at(-1);
+  const { items, nextClose } = openListings(result?.items ?? []);
+
+  useEffect(() => {
+    if (!Number.isFinite(nextClose)) return;
+    const delay = nextClose - Date.now();
+    if (delay > 2147483647) return;
+    const timer = setTimeout(() => setRetry((n) => n + 1), Math.max(1, delay));
+    return () => clearTimeout(timer);
+  }, [nextClose]);
 
   useEffect(() => {
     let current = true;
@@ -131,7 +145,7 @@ export function TenderPreview({ api, version }: { api: Api; version: number }) {
           <p role="status" className="empty">
             Loading tenders…
           </p>
-        ) : !result.items.length ? (
+        ) : !items.length ? (
           <div className="empty" role="status">
             <h2>{query ? 'No matches for “' + query + '”' : 'No open tenders'}</h2>
             {query ? (
@@ -146,12 +160,12 @@ export function TenderPreview({ api, version }: { api: Api; version: number }) {
           <>
             <div className="results-info" role="status">
               <strong>
-                {result.items.length} {query ? 'matches for “' + query + '”' : 'tenders'}
+                {items.length} {query ? 'matches for “' + query + '”' : 'tenders'}
               </strong>
               <span>Catalog v{result.version}</span>
             </div>
             <ul className="tenders">
-              {result.items.map((tender) => (
+              {items.map((tender) => (
                 <li key={tender.bid_number}>
                   <div>
                     <h2>{tender.title}</h2>
