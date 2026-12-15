@@ -61,11 +61,20 @@ LD_LIBRARY_PATH="$lib" /build/sqlite3/usr/bin/sqlite3 :memory: \
 package libsqlite3-0 sqlite3 3.55.0 libc6
 package sqlite3 sqlite3 3.55.0 'libc6, zlib1g, libsqlite3-0 (= 3.55.0-0+onbusiness1)'
 
+# GCC 12 cannot inline the optional ARM dot-product routine with the baseline
+# architecture. Clang 14 selects Tesseract's portable NEON implementation instead.
+# Do not use -march=native on a CI runner destined for another CPU.
+ocr_compiler=(-DOPENMP_BUILD=ON)
+if [[ $arch == arm64 ]]; then
+  apt-get install -y --no-install-recommends clang-14
+  ocr_compiler=(-DCMAKE_CXX_COMPILER=clang++-14 -DOPENMP_BUILD=OFF)
+fi
+
 # Keep OSD and TIFF for scanned pages. No network access, archives, GUI or training tools.
 cmake -S tesseract-source -B ocr -DCMAKE_BUILD_TYPE=Release -DENABLE_NATIVE=OFF \
   -DCMAKE_EXE_LINKER_FLAGS="-Wl,-z,relro,-z,now" -DCMAKE_CXX_FLAGS="-fstack-protector-strong -D_FORTIFY_SOURCE=2" \
   -DBUILD_SHARED_LIBS=OFF -DBUILD_TRAINING_TOOLS=OFF -DBUILD_TESTS=OFF \
-  -DDISABLE_CURL=ON -DDISABLE_ARCHIVE=ON -DGRAPHICS_DISABLED=ON -DOPENMP_BUILD=ON
+  -DDISABLE_CURL=ON -DDISABLE_ARCHIVE=ON -DGRAPHICS_DISABLED=ON "${ocr_compiler[@]}"
 cmake --build ocr --target tesseract --parallel 3
 dest=/build/tesseract-ocr/usr
 install -D -s ocr/bin/tesseract "$dest/bin/tesseract"

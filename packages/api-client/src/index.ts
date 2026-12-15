@@ -93,7 +93,7 @@ export function createApi(options: ClientOptions) {
   const timedFetch = async (
     input: Parameters<typeof fetch>[0],
     init?: RequestInit,
-    browseOnly = false,
+    browseBody?: string,
   ): Promise<Response> => {
     const controller = new AbortController();
     const url = typeof input === 'string' ? input : 'url' in input ? input.url : input.href;
@@ -110,18 +110,26 @@ export function createApi(options: ClientOptions) {
       const method =
         init?.method ?? (typeof input === 'object' && 'method' in input ? input.method : 'GET');
       // One retry for a dropped connection, within the original deadline. The
-      // read-only search is a POST, so its request body needs a fresh stream.
-      let retry: typeof input | undefined;
-      if (method === 'GET' || method === 'HEAD') retry = input;
-      if (browseOnly && typeof input === 'object' && 'clone' in input) retry = input.clone();
+      // read-only POST uses fresh JSON on retry. Cloning a Request before the
+      // first send can convert its body to a stream in Chromium.
+      const readOnly = method === 'GET' || method === 'HEAD' || browseBody !== undefined;
       const requestInit = { ...init, signal: controller.signal };
       try {
         return await baseFetch(input, requestInit);
       } catch (error) {
-        if (!retry || controller.signal.aborted || !(error instanceof TypeError)) throw error;
+        if (!readOnly || controller.signal.aborted || !(error instanceof TypeError)) throw error;
         await new Promise((resolve) => setTimeout(resolve, 200));
         if (controller.signal.aborted) throw error;
-        return await baseFetch(retry, requestInit);
+        if (browseBody !== undefined && typeof input === 'object' && 'headers' in input) {
+          const retry = new Request(input.url, {
+            method,
+            body: browseBody,
+            headers: input.headers,
+            credentials: input.credentials,
+          });
+          return await baseFetch(retry, requestInit);
+        }
+        return await baseFetch(input, requestInit);
       }
     } catch (error) {
       throw new ApiClientError(0, {
@@ -204,7 +212,7 @@ export function createApi(options: ClientOptions) {
         await client.POST('/v1/search', {
           body,
           ...(body.start_analysis === false && !idempotencyKey
-            ? { fetch: (input: Request) => timedFetch(input, undefined, true) }
+            ? { fetch: (input: Request) => timedFetch(input, undefined, JSON.stringify(body)) }
             : {}),
           params: { header: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {} },
         }),

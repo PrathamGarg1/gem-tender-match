@@ -79,10 +79,11 @@ def push_message(job_id: str, deep_link: str, ttl: int = 86400) -> tuple[str, di
         "APNS": json.dumps(apns, separators=(",", ":")),
         "APNS_SANDBOX": json.dumps(apns, separators=(",", ":")),
     }
+    # SNS validates every reserved attribute even for a direct Android endpoint.
+    # APNS.PUSH_TYPE covers sandbox too. Only the TTL has a sandbox-specific name.
     attributes = {
         "AWS.SNS.MOBILE.APNS.PUSH_TYPE": {"DataType": "String", "StringValue": "alert"},
         "AWS.SNS.MOBILE.APNS.PRIORITY": {"DataType": "String", "StringValue": "10"},
-        "AWS.SNS.MOBILE.APNS_SANDBOX.PUSH_TYPE": {"DataType": "String", "StringValue": "alert"},
         "AWS.SNS.MOBILE.APNS.TTL": {"DataType": "String", "StringValue": str(ttl)},
         "AWS.SNS.MOBILE.APNS_SANDBOX.TTL": {"DataType": "String", "StringValue": str(ttl)},
         "AWS.SNS.MOBILE.FCM.TTL": {"DataType": "String", "StringValue": str(ttl)},

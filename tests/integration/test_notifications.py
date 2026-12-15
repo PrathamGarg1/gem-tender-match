@@ -148,6 +148,15 @@ def test_register_stores_only_digest_and_delivers_minimal_push(
         "body": "Open OnBusiness to compare your matches.",
     }
     assert apns["job_id"] == job["job_id"]
+    # SNS validates the whole list, including attributes for other platforms.
+    # APNS_SANDBOX.PUSH_TYPE is reserved but unsupported and rejects Android sends.
+    assert set(attributes) == {
+        "AWS.SNS.MOBILE.APNS.PUSH_TYPE",
+        "AWS.SNS.MOBILE.APNS.PRIORITY",
+        "AWS.SNS.MOBILE.APNS.TTL",
+        "AWS.SNS.MOBILE.APNS_SANDBOX.TTL",
+        "AWS.SNS.MOBILE.FCM.TTL",
+    }
     assert attributes["AWS.SNS.MOBILE.APNS.PUSH_TYPE"]["StringValue"] == "alert"
     assert job["job_token"] not in message and "osmosis" not in message.lower()
 
