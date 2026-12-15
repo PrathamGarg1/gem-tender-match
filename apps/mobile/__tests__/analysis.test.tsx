@@ -137,6 +137,18 @@ describe('seller preferences', () => {
     expect(router.getPathname()).toBe('/preferences');
     expect(secureStore().has('jobs.v1')).toBe(false);
   });
+
+  it('explains the analysis limit without promising an immediate retry', async () => {
+    const api = installApi();
+    api.search.mockRejectedValue(apiError(429, 'rate_limited', true, 2680));
+    const router = await renderRouter('./app', { initialUrl: '/preferences?q=AC' });
+    await fireEvent.press(await screen.findByTestId('prefs-submit'));
+    expect(await screen.findByTestId('prefs-error')).toHaveTextContent(
+      /analysis limit\. Try again in about 45 min\. You can still browse tenders\./,
+    );
+    expect(router.getPathname()).toBe('/preferences');
+    expect(api.registerNotification).not.toHaveBeenCalled();
+  });
 });
 
 describe('analysis progress and adaptive expansion', () => {

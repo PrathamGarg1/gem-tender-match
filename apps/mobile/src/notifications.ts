@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { AppState, Platform } from 'react-native';
 import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
-import { router, useRootNavigationState } from 'expo-router';
+import { router, usePathname, useRootNavigationState } from 'expo-router';
 import { ApiClientError, type Api } from '@onbusiness/api-client';
 import { parseJobDeepLink } from '@onbusiness/shared-types';
 import { config } from './config';
@@ -17,13 +17,27 @@ import {
   type StoredJob,
 } from './storage';
 
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowBanner: true,
+let visiblePath: string | null = null;
+
+export function notificationPresentation(
+  data: Record<string, unknown> | undefined,
+  path: string | null,
+  appState: typeof AppState.currentState,
+): Notifications.NotificationBehavior {
+  // Successive batches can finish while the seller is already comparing this job.
+  const id = jobIdFromNotification(data);
+  const quiet = appState === 'active' && id !== null && path === '/analysis/' + id;
+  return {
+    shouldShowBanner: !quiet,
     shouldShowList: true,
-    shouldPlaySound: true,
+    shouldPlaySound: !quiet,
     shouldSetBadge: false,
-  }),
+  };
+}
+
+Notifications.setNotificationHandler({
+  handleNotification: async ({ request }) =>
+    notificationPresentation(request.content.data, visiblePath, AppState.currentState),
 });
 
 const JOB_ID = /^[A-Za-z0-9-]{8,64}$/;
@@ -47,7 +61,14 @@ export function jobIdFromNotification(
 export function useNotificationRouting(): void {
   const response = Notifications.useLastNotificationResponse();
   const navigationReady = Boolean(useRootNavigationState()?.key);
+  const pathname = usePathname();
   const handled = useRef<unknown>(null);
+  useEffect(() => {
+    visiblePath = pathname;
+    return () => {
+      visiblePath = null;
+    };
+  }, [pathname]);
   useEffect(() => {
     if (!navigationReady || !response || handled.current === response) return;
     if (response.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER) return;
@@ -126,14 +147,18 @@ async function permission(prompt: boolean) {
 
 export async function readPushState(): Promise<PushState> {
   if (!pushPlatform()) return 'unavailable';
-  if ((await loadPushPreference()) === false) return 'off';
+  // A second refusal can leave both the saved switch off and Android unable to
+  // prompt. Show the system settings route until Android allows the channel.
   const status = await permission(false);
-  if (status !== 'granted') return status === 'denied' ? 'denied' : 'undetermined';
+  if (status === 'denied') return 'denied';
+  const preference = await loadPushPreference();
+  if (preference === false) return 'off';
+  if (status !== 'granted') return 'undetermined';
   const jobs = (await listJobs()).filter((j) => isCurrent(j) && !j.notificationsDisabled);
   if (jobs.some((j) => j.notificationStatus === 'failed')) return 'failed';
   if (jobs.some((j) => j.notificationStatus === 'pending')) return 'pending';
   if (jobs.some((j) => j.notificationStatus === 'registered')) return 'registered';
-  return (await loadPushPreference()) === true ? 'ready' : 'undetermined';
+  return preference === true ? 'ready' : 'undetermined';
 }
 
 // Finish any pending PUT before the user's DELETE. Permission dialogs never block revocation.

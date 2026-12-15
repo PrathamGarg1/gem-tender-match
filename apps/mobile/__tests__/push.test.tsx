@@ -1,4 +1,4 @@
-import { Platform } from 'react-native';
+import { AppState, Linking, Platform, type AppStateStatus } from 'react-native';
 import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
 import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
@@ -6,6 +6,7 @@ import {
   ANDROID_CHANNEL_ID,
   enableNotifications,
   jobIdFromNotification,
+  notificationPresentation,
   readPushState,
   registerForJobNotifications,
   revokeJobNotifications,
@@ -119,6 +120,76 @@ it('keeps alerts off when the user declines the Android system dialog', async ()
   );
   expect(Notifications.requestPermissionsAsync).toHaveBeenCalledTimes(1);
   expect(Notifications.getDevicePushTokenAsync).not.toHaveBeenCalled();
+});
+
+it('offers phone settings after Android locks a second refusal, preserving the in-app opt-out', async () => {
+  const api = installApi();
+  const listeners = new Set<(status: AppStateStatus) => void>();
+  jest.spyOn(AppState, 'addEventListener').mockImplementation((_event, listener) => {
+    const callback = listener as (status: AppStateStatus) => void;
+    listeners.add(callback);
+    return { remove: () => listeners.delete(callback) } as ReturnType<
+      typeof AppState.addEventListener
+    >;
+  });
+  const settings = jest.spyOn(Linking, 'openSettings').mockResolvedValue();
+  androidPermission(false);
+  notificationState().permission = 'denied';
+  await savePushPreference(false);
+  await renderRouter('./app', { initialUrl: '/settings' });
+  const open = await screen.findByLabelText('Open phone settings');
+  expect(screen.queryByTestId('enable-notifications')).toBeNull();
+  await fireEvent.press(open);
+  expect(settings).toHaveBeenCalledTimes(1);
+  notificationState().permission = 'granted';
+  await act(async () => {
+    for (const listener of [...listeners]) listener('active');
+  });
+  expect(await screen.findByTestId('enable-notifications')).toBeTruthy();
+  expect(await loadPushPreference()).toBe(false);
+  expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+  expect(Notifications.getDevicePushTokenAsync).not.toHaveBeenCalled();
+  expect(api.registerNotification).not.toHaveBeenCalled();
+  api.job.mockResolvedValue(jobState('complete', 30, 30));
+  await fireEvent.press(screen.getByTestId('enable-notifications'));
+  await waitFor(() =>
+    expect(screen.getByTestId('notification-state')).toHaveTextContent(
+      /Ready for your next analysis/,
+    ),
+  );
+  expect(await loadPushPreference()).toBe(true);
+  expect(api.registerNotification).not.toHaveBeenCalled();
+});
+
+it('keeps a retry available after one refusal when the OS still allows prompting', async () => {
+  await savePushPreference(false);
+  jest.mocked(Notifications.getPermissionsAsync).mockResolvedValueOnce(androidPermission(true));
+  expect(await readPushState()).toBe('off');
+  expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+});
+
+it('only quiets the matching analysis while it is visible and keeps the notification in the tray', () => {
+  const data = { job_id: JOB_ID };
+  const path = '/analysis/' + JOB_ID;
+  expect(notificationPresentation(data, path, 'active')).toEqual({
+    shouldShowBanner: false,
+    shouldShowList: true,
+    shouldPlaySound: false,
+    shouldSetBadge: false,
+  });
+  for (const result of [
+    notificationPresentation(data, path, 'background'),
+    notificationPresentation(data, path, 'inactive'),
+    notificationPresentation(data, '/analysis/different-id', 'active'),
+    notificationPresentation(data, '/settings', 'active'),
+    notificationPresentation({}, path, 'active'),
+  ]) {
+    expect(result).toMatchObject({
+      shouldPlaySound: true,
+      shouldShowBanner: true,
+      shouldShowList: true,
+    });
+  }
 });
 
 it('starts Android alerts unchecked until this seller chooses alerts', async () => {

@@ -32,6 +32,10 @@ function invalid(text: string, max: number) {
 }
 function message(e: unknown) {
   if (!(e instanceof ApiClientError)) return 'Could not save on this device. Please try again.';
+  if (e.status === 429 && e.code === 'rate_limited' && e.retryAfterSeconds) {
+    const minutes = Math.ceil(e.retryAfterSeconds / 60);
+    return `This network has reached its analysis limit. Try again in about ${minutes} min. You can still browse tenders.`;
+  }
   const wait =
     e.status === 429 && e.retryAfterSeconds
       ? ' (try again in about ' + Math.ceil(e.retryAfterSeconds / 60) + ' min)'
