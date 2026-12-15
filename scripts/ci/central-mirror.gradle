@@ -10,17 +10,20 @@ def useCentralMirror = { repositories ->
 }
 
 gradle.beforeSettings { settings ->
-    // Expo's generated root settings include two builds without declaring repositories.
-    // The default plugin portal redirects ordinary classpath dependencies back to Central,
-    // defeating a retry when Central rate-limits the runner. Keep using the portal for plugins.
+    // The generated root and these two Expo plugin builds use Gradle's implicit portal.
+    // Included builds resolve their own classpaths. A mirror on the root alone still
+    // sends Kotlin's BOM through the portal's redirect to the rate-limited Central host.
     def checkout = System.getenv('GITHUB_WORKSPACE')
-    if (checkout && settings.settingsDir == new File(checkout, 'apps/mobile/android')) {
+    def expoBuild = settings.settingsDir.name in [
+        'expo-dev-launcher-gradle-plugin', 'expo-module-gradle-plugin'
+    ]
+    if (checkout && (settings.settingsDir == new File(checkout, 'apps/mobile/android') || expoBuild)) {
         settings.pluginManagement.repositories.maven {
             url = central
             content {
-                // Guava and Kotlin also need annotation jars, parent POMs and BOMs.
-                // Keep plugin markers on their original portal.
-                excludeModuleByRegex '.*', '.*[.]gradle[.]plugin'
+                // Central publishes Kotlin's marker, plugin, parent POMs and BOM.
+                // Leave unrelated plugin markers on the original plugin portal.
+                excludeModuleByRegex '(?!org[.]jetbrains[.]kotlin[.]).*', '.*[.]gradle[.]plugin'
             }
         }
         settings.pluginManagement.repositories.gradlePluginPortal()
