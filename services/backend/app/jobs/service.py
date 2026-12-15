@@ -709,7 +709,18 @@ class JobService:
                     reasons.append(text)
                     claims.append(RankedClaim(kind="why", text=text, evidence_ids=ids))
             if not reasons and candidate.quantity:
-                reasons.append(f"The listing requests {candidate.quantity:,} units.")
+                quantity = rules.get("total_quantity", {})
+                ids = [i for i in quantity.get("evidence_ids", []) if i in valid]
+                if (
+                    ids
+                    and quantity.get("status") == "found"
+                    and quantity.get("normalized") == candidate.quantity
+                ):
+                    text = f"The bid document lists a total quantity of {candidate.quantity:,}."
+                    reasons.append(text)
+                    claims.append(RankedClaim(kind="why", text=text, evidence_ids=ids))
+                else:
+                    reasons.append(f"GeM lists a quantity of {candidate.quantity:,}.")
         return Recommendation(
             bid_number=candidate.bid_number,
             title=candidate.title,

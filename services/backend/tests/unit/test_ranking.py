@@ -609,3 +609,19 @@ def test_schedule_split_does_not_double_count_attachment_items_in_cached_reads()
     assert with_listing_checks(original, None) == original
     original["boq"] = [row("Office seating", 12, "E3")]
     assert not with_listing_checks(original, None)["meta"].get("conflicts")
+
+
+def test_quantity_reason_only_cites_a_matching_document_total() -> None:
+    from app.ai.ranking import RankedEntry
+    from app.jobs.service import JobService
+
+    c = candidate("B1", [rule("total_quantity", 2, ev="E3")])
+    entry_without_reasons = RankedEntry("B1", 80, False, c.title, [], [], [], [])
+    shown = JobService._recommendation(c, entry_without_reasons, SellerPreferences())
+    assert shown.why == ["The bid document lists a total quantity of 2."]
+    assert shown.evidence_ids == ["E3"]
+    assert shown.claims[0].text == shown.why[0]
+    c.quantity = 1
+    shown = JobService._recommendation(c, entry_without_reasons, SellerPreferences())
+    assert shown.why == ["GeM lists a quantity of 1."]
+    assert not shown.claims and not shown.evidence_ids
