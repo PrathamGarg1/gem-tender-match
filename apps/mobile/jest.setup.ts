@@ -29,7 +29,9 @@ jest.mock('expo-notifications', () => {
   return {
     __state: state,
     DEFAULT_ACTION_IDENTIFIER: 'expo.modules.notifications.actions.DEFAULT',
-    AndroidImportance: { DEFAULT: 3, HIGH: 4 },
+    AndroidImportance: { NONE: 0, DEFAULT: 3, HIGH: 4 },
+    addPushTokenListener: jest.fn(() => ({ remove: jest.fn() })),
+    unregisterForNotificationsAsync: jest.fn(async () => undefined),
     setNotificationHandler: jest.fn(),
     setNotificationChannelAsync: jest.fn(async () => null),
     useLastNotificationResponse: () => state.lastResponse,

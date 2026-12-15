@@ -227,7 +227,10 @@ jobs:
           java-version: '17'
       - run: pnpm install --frozen-lockfile
       - run: make ts-build
-      - run: bash scripts/ci/android_package.sh "${{ matrix.package }}"
+      - name: Build with Android client settings for this package
+        env:
+          FIREBASE_ANDROID_CLIENT_B64: ${{ secrets.ONBUSINESS_ANDROID_CLIENT_CONFIG }}
+        run: bash scripts/ci/android_package.sh "${{ matrix.package }}"
       - uses: actions/upload-artifact@v4
         with:
           name: unsigned-${{ matrix.package }}-${{ github.sha }}

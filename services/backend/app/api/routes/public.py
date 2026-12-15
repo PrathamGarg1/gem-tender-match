@@ -59,10 +59,14 @@ for up to five minutes to handle retries. Please leave personal details out of t
 for other searches. We may send selected document text to the same AI service for extraction.
 Tender publishers may include contact information in their documents.</p>
 <h2>Notifications</h2>
-<p>If you opt in, Amazon Simple Notification Service registers the device notification address.
+<p>Android notifications are optional. After you allow them, Google Firebase Cloud Messaging
+uses an installation identifier and issues a notification token. When you request analysis alerts,
+we send that token to Amazon Simple Notification Service (SNS) to deliver alerts through Google.
 We store a keyed digest and an endpoint reference. Each analysis link lasts at most 24 hours.
-A notification contains the analysis ID and a generic message. Turning off notifications requests
-removal. If a request fails or delivery is already in progress, a notification may still arrive.</p>
+We also keep a one-way receipt until expiry to prevent duplicate alerts. The message contains a
+generic update, analysis ID and app link. It excludes your answers, search and private access key.
+You can turn alerts off in Settings. If removal fails or delivery is already in progress,
+a notification may still arrive.</p>
 <h2>Storage and service operation</h2>
 <p>Our primary database and backups are in Amazon Web Services in Mumbai (ap-south-1).
 We use network addresses in memory to limit requests. We do not use advertising or tracking

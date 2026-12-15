@@ -1,4 +1,5 @@
 import * as SecureStore from 'expo-secure-store';
+import { config } from '../src/config';
 import * as Notifications from 'expo-notifications';
 import {
   ApiClientError,
@@ -201,6 +202,7 @@ export async function storeJob(): Promise<void> {
 }
 
 export function resetDevice(): void {
+  config.pushAvailable = true;
   secureStore().clear();
   const n = notificationState();
   n.lastResponse = null;

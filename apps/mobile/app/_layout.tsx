@@ -1,13 +1,15 @@
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { ApiProvider } from '../src/api';
-import { useNotificationRouting } from '../src/notifications';
+import { ApiProvider, useApi } from '../src/api';
+import { useNotificationRouting, usePushRecovery } from '../src/notifications';
 import { useTheme } from '../src/theme';
 
 function RootStack() {
   const { colors, dark } = useTheme();
+  const api = useApi();
   useNotificationRouting();
+  usePushRecovery(api);
   return (
     <>
       <StatusBar style={dark ? 'light' : 'dark'} />

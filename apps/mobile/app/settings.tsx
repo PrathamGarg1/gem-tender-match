@@ -1,27 +1,33 @@
 import { useCallback, useState } from 'react';
 import { Alert, AppState, Linking, Platform, ScrollView } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
-import * as Notifications from 'expo-notifications';
 import * as WebBrowser from 'expo-web-browser';
 import { clearCachedRecommendations } from '../src/analysis';
 import { AppButton, AppText, Banner, Card, SectionTitle } from '../src/components/ui';
 import { appVersion, config } from '../src/config';
 import { useApi } from '../src/api';
-import { revokeJobNotifications } from '../src/notifications';
+import {
+  enableNotifications,
+  onPushStateChange,
+  readPushState,
+  revokeJobNotifications,
+  type PushState,
+} from '../src/notifications';
 import { deleteAllLocalData, loadPushRegistration } from '../src/storage';
 import { clearShortlists } from '../src/shortlist';
 import { useTheme } from '../src/theme';
 
-type Permission = 'granted' | 'denied' | 'undetermined';
-
-const PERMISSION_TEXT: Record<Permission, string> = {
-  granted: 'On. You will be told when an analysis is ready.',
-  denied: 'Off. Turn notifications on in your phone settings to be told when an analysis is ready.',
-  undetermined: 'Not set. We will ask when you start an analysis.',
+const PERMISSION_TEXT: Record<PushState, string> = {
+  registered: 'On. Tap an alert to open the tender checks on this phone.',
+  ready: 'Ready for your next analysis. We’ll send an alert when the tender checks finish.',
+  pending: 'Connecting this phone for alerts…',
+  denied: 'Off. Allow notifications in your phone settings to get tender alerts.',
+  off: 'Off. You can turn alerts back on at any time.',
+  failed: 'Could not connect this phone for alerts. Your analysis will still run.',
+  undetermined: 'Get an alert when your tender checks are ready, even with the app closed.',
+  unavailable:
+    'Not available in this version of the app. Reopen your analysis from the home screen to see results.',
 };
-
-const PUSH_UNAVAILABLE_TEXT =
-  'Not available in this version of the app. Keep the analysis screen open, or reopen it later from the home screen, to see results.';
 
 function AndroidDownload() {
   const api = useApi();
@@ -60,9 +66,10 @@ export default function Settings() {
   const router = useRouter();
   const api = useApi();
   const { spacing } = useTheme();
-  const [permission, setPermission] = useState<Permission>('undetermined');
+  const [permission, setPermission] = useState<PushState>('undetermined');
   const [registered, setRegistered] = useState(false);
   const [revoking, setRevoking] = useState(false);
+  const [enabling, setEnabling] = useState(false);
   const [deleted, setDeleted] = useState(false);
   const [notice, setNotice] = useState('');
   const [confirming, setConfirming] = useState(false);
@@ -71,33 +78,46 @@ export default function Settings() {
   useFocusEffect(
     useCallback(() => {
       let active = true;
+      let revision = 0;
       const refresh = () => {
-        if (config.pushAvailable)
-          void Notifications.getPermissionsAsync()
-            .then((p) => {
-              if (active) setPermission(p.status as Permission);
-            })
-            .catch(() => undefined);
-        void loadPushRegistration()
-          .then((push) => {
-            if (active) setRegistered(Boolean(push?.jobIds.length));
+        const current = ++revision;
+        if (!config.pushAvailable) return;
+        void Promise.all([readPushState(), loadPushRegistration()])
+          .then(([state, push]) => {
+            if (!active || current !== revision) return;
+            setPermission(state);
+            setRegistered(Boolean(push?.jobIds.length));
           })
-          .catch(() => undefined);
+          .catch(() => {
+            if (active && current === revision) setPermission('failed');
+          });
       };
       refresh();
+      const unsubscribe = onPushStateChange(refresh);
       const listener = AppState.addEventListener('change', (s) => {
         if (s === 'active') refresh();
       });
       return () => {
         active = false;
+        unsubscribe();
         listener.remove();
       };
     }, []),
   );
 
+  const turnOnNotifications = async () => {
+    setEnabling(true);
+    setNotice('');
+    const status = await enableNotifications(api);
+    setPermission(status);
+    if (status === 'failed') setNotice('Check your connection and try enabling alerts again.');
+    setEnabling(false);
+  };
+
   const turnOffNotifications = async () => {
     setRevoking(true);
     const done = await revokeJobNotifications(api);
+    setPermission('off');
     setRegistered(!done);
     setNotice(done ? '' : 'Could not stop every notification. Reconnect and try again.');
     setRevoking(false);
@@ -169,10 +189,18 @@ export default function Settings() {
         <AppText testID="notification-state">
           {Platform.OS === 'web'
             ? 'Keep this tab open during analysis. Results appear here automatically.'
-            : config.pushAvailable
-              ? PERMISSION_TEXT[permission]
-              : PUSH_UNAVAILABLE_TEXT}
+            : PERMISSION_TEXT[config.pushAvailable ? permission : 'unavailable']}
         </AppText>
+        {config.pushAvailable && ['off', 'undetermined', 'failed'].includes(permission) ? (
+          <AppButton
+            testID="enable-notifications"
+            icon="notifications-outline"
+            label={permission === 'failed' ? 'Retry alerts' : 'Turn on notifications'}
+            busy={enabling}
+            disabled={deleting || revoking}
+            onPress={() => void turnOnNotifications()}
+          />
+        ) : null}
         {config.pushAvailable && permission === 'denied' ? (
           <AppButton
             kind="secondary"
@@ -180,15 +208,20 @@ export default function Settings() {
             onPress={() => void Linking.openSettings()}
           />
         ) : null}
-        {registered ? (
+        {config.pushAvailable &&
+        (registered || ['ready', 'registered', 'pending'].includes(permission)) ? (
           <AppButton
             testID="revoke-notifications"
             kind="secondary"
             icon="notifications-off-outline"
-            label="Stop notifications for current analyses"
+            label={
+              registered && permission === 'off'
+                ? 'Retry stopping notifications'
+                : 'Turn off notifications'
+            }
             accessibilityHint="Removes this phone's notification registration from our server"
             busy={revoking}
-            disabled={deleting}
+            disabled={deleting || enabling}
             onPress={() => void turnOffNotifications()}
           />
         ) : null}
@@ -209,7 +242,7 @@ export default function Settings() {
         </AppText>
         <AppText variant="callout">
           {config.pushAvailable
-            ? 'If you allow notifications, we keep a protected reference to this phone for up to 24 hours to tell you when results are ready. '
+            ? 'Optional alerts use Firebase and Amazon SNS. We keep a protected reference to this phone for up to 24 hours. Alerts contain no search terms or answers. '
             : ''}
           Analyses expire after 24 hours.
         </AppText>

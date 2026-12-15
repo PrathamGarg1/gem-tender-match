@@ -29,14 +29,15 @@ Both apps hide listings when their deadlines pass. If this happens offline, the 
 | --- | --- | --- |
 | `APP_ENV` | `development` | `development`, `preview` or `production` |
 | `API_PUBLIC_URL` | `http://localhost:8000` in development | Required for preview and production; the config fails without it |
-| `APP_VERSION` | `1.1.0` | Semantic version shown in stores |
-| `ANDROID_VERSION_CODE` | `2026121502` | For a new upload use the highest code already used for this package plus one. Play allows up to 2,100,000,000. |
+| `APP_VERSION` | `1.1.1` | Semantic version shown in stores |
+| `ANDROID_VERSION_CODE` | `2026121503` | For a new upload use the highest code already used for this package plus one. Play allows up to 2,100,000,000. |
 | `IOS_BUILD_NUMBER` | `1` | Increase for every App Store Connect upload |
 | `ANDROID_APPLICATION_ID` | `in.onbusiness.gemtendermatch` | Confirm with the owner before the first store upload |
 | `IOS_BUNDLE_IDENTIFIER` | `in.onbusiness.gemtendermatch` | Must match the APNs key's app and SNS APNs platform apps |
 | `MOBILE_DEEP_LINK_SCHEME` | `onbusinessgem` | `onbusinessgem://analysis/{job_id}` |
 | `API_DOMAIN_NAME` | empty | When set, adds iOS associated domains and Android verified app links for `https://{domain}/analysis/*` |
 | `GOOGLE_SERVICES_JSON` | empty | Path to the Firebase `google-services.json` (EAS file secret). Needed for FCM tokens on Android |
+| `IOS_PUSH_CONFIGURED` | false | Set to true after the appropriate SNS APNs application is connected. |
 | `EAS_PROJECT_ID`, `EAS_OWNER` | empty | Set after `eas init` under the owner's Expo account |
 | `PRIVACY_POLICY_URL` | `{API_PUBLIC_URL}/privacy` | Served by the backend |
 
@@ -88,6 +89,6 @@ APP_VERSION="${NEXT_APP_VERSION:?}" ANDROID_VERSION_CODE="${NEXT_ANDROID_VERSION
 
 It defaults to `APP_ENV=production` and `API_PUBLIC_URL=https://api.mobile.onbusiness.in`. It checks that both files are signed with the upload key and writes them to `apps/mobile/android/app/build/outputs/{apk,bundle}/release/`. The `./plugins/withReleaseSigning` config plugin reads the keystore from Gradle properties. When they are absent it leaves the template's signing as is, so EAS-managed signing is unaffected.
 
-Without `GOOGLE_SERVICES_JSON` the app still builds and runs, but Android push is off. The app does not ask for notification permission, and Settings says notifications are not available in this version. Results still appear while the analysis screen is open, or when it is reopened from the home screen. Rebuild with `GOOGLE_SERVICES_JSON` set to turn push on.
+Local builds without `GOOGLE_SERVICES_JSON` skip notification registration and explain that alerts are unavailable. The production Android packaging job requires the matching Firebase configuration and checks the APK before publishing artifacts. See [push setup](push-setup.md).
 
 Release signing uses the owner's credentials: an Android upload keystore (EAS-managed or supplied) and an Apple distribution certificate and provisioning profile with the Push Notifications capability. These are not in the repository. See `docs/store-submission.md`.

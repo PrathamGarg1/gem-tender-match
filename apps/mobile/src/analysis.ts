@@ -256,6 +256,8 @@ export function useAnalysis(api: Api, jobId: string): AnalysisState & { retry: (
           if (cancelled || checkExpiry()) return;
           if (best.status === 'complete') {
             complete = true;
+            // Prevent future token refreshes from opting a finished shortlist back in.
+            void updateJob(jobId, token, { notificationStatus: 'finished' }).catch(() => undefined);
             displayFinished({ createdAt: stored.createdAt, job, best }, job);
             return;
           }

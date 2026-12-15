@@ -1,8 +1,18 @@
 # Push notification setup
 
-The app is told "your analysis is ready" through Amazon SNS mobile push: FCM HTTP v1 for Android, APNs token authentication for iOS. Notifications contain only the job ID and the deep link `onbusinessgem://analysis/{job_id}`. No tender, query or business details are sent.
+Android notifications use Amazon SNS in Mumbai with Firebase Cloud Messaging HTTP v1. A generic alert says that tender checks are ready. Tapping it opens the matching analysis and retrieves the access key from secure storage on that phone. The alert has the analysis ID and a deep link. Search words, answers and job tokens stay out of the payload. Ranking still needs the answers held on the phone.
 
-Everything here is owner-run with deployment credentials. Nothing in this document is automated or run by CI, and no credential is ever committed, passed to CDK, or readable by the EC2 runtime role.
+## Android release
+
+1. Register both `in.onbusiness.gemtendermatch` and `in.onbusiness.gemtendermatch.direct` in the same Firebase project. Verify HTTP v1 on the Cloud Messaging tab.
+2. The Android release workflow on `codex/release-qa` reads `ONBUSINESS_ANDROID_CLIENT_CONFIG`, the base64-encoded Firebase Android client JSON. The build selects the matching client and verifies the final APK resources and notification channel. Supplying a service-account key here is an error. Pull requests do not run this release step. For EAS builds use `GOOGLE_SERVICES_JSON` as a file variable.
+3. Use a dedicated service account with only `cloudmessaging.messages.create`. The production setup uses an [uploaded public X.509 certificate](https://cloud.google.com/iam/docs/keys-upload). The matching private credential is provisioned directly into the SNS platform application. Keep it off the application server, CI, source control and mobile devices. SNS identifies the Android platform as `GCM` with `AuthenticationMethod=Token`.
+4. Store the platform application ARN at `/onbusiness/gem-tender-match/prod/sns/android-platform-application-arn`. Check the instance has reloaded its environment. Confirm one opt-in registration, delivery and tap on an isolated device. A successful SNS publish alone only confirms acceptance.
+5. Rotate before the certificate expires. Register the replacement public certificate, validate the new private credential against Google, update the SNS application and verify a test alert before retiring the previous key. Keep the same application ARN. A sender-only rotation does not require distributing another APK.
+
+## Optional provisioning via Secrets Manager
+
+The following owner-run procedure supports deployments that already manage their provider credentials in AWS Secrets Manager. A directly configured SNS application needs no second credential copy. Use `--only ios` when adding APNs separately.
 
 ## What you need
 
@@ -75,12 +85,12 @@ Restart the API service after changing them. A platform whose ARN is missing ans
 
 ## How delivery works
 
-1. When an analysis starts, the app asks for notification permission (iOS shows its own prompt; Android 13+ shows the runtime prompt), reads the native device token with `getDevicePushTokenAsync`, and calls `PUT /v1/analysis-jobs/{id}/notification` with the job token.
+1. Sellers can opt in on the preferences screen or in Settings. The app creates the Android channel before asking for permission, reads the native token after consent and calls `PUT /v1/analysis-jobs/{id}/notification` with the job token. Android auto-registration and Analytics are disabled. Set `IOS_PUSH_CONFIGURED=true` only after APNs is provisioned for the target build.
 2. The server stores only a keyed digest of the device token and the SNS endpoint ARN, and links the job to it. It follows the AWS endpoint reconciliation sequence: create the endpoint if none is known, get its attributes, recreate it if it was deleted, and set the current token with `Enabled=true` if the token changed or the endpoint was disabled.
 3. When a batch becomes ready, the worker publishes one message per linked endpoint (`MessageStructure=json` with `GCM`, `APNS` and `APNS_SANDBOX` keys, `AWS.SNS.MOBILE.APNS.PUSH_TYPE=alert`) and removes the link. Transient errors are retried up to 3 times. An invalid or disabled endpoint is deleted and the phone must register again.
-4. If the analysis expands to the next batch, the app registers again so it is told when that batch is ready.
-5. Targets expire 24 hours after registration (or with the job, if sooner) and are deleted along with their SNS endpoint. "Stop notifications" and "Delete my data" in Settings delete the registration immediately.
+4. A keyed delivery receipt in the existing idempotency store suppresses repeat registrations for an already submitted batch, even after restart. It expires with the analysis. If the analysis expands, the app registers for the new batch. A device token refresh re-registers active work.
+5. Delivery TTL is bounded by the remaining analysis lifetime. Targets expire within 24 hours and the worker removes unused SNS endpoints. Turning alerts off prevents future automatic registrations. Settings retains unsuccessful removals for retry. Once a notification has been dispatched, it may still arrive.
 
 ## Testing on devices
 
-Push needs a development build, not Expo Go. Android emulators with Google Play services receive FCM; the iOS simulator cannot register for APNs, so use a physical iPhone. See `docs/mobile.md` for building and installing the development client. The live device smoke tests are listed in `docs/validation-report.md`.
+Use a signed release or a development client with the matching settings. Expo Go cannot verify this flow. On Android use Google Play services and try the foreground, background, cold start, permission denial, channel blocking, opt-out, expiry and offline recovery. Check both package names. For iOS use an APNs-enabled physical iPhone. See `docs/mobile.md` for installation.

@@ -3,8 +3,8 @@ import type { ConfigContext, ExpoConfig } from 'expo/config';
 type AppEnv = 'development' | 'preview' | 'production';
 
 const APP_ENV = (process.env.APP_ENV ?? 'development') as AppEnv;
-const VERSION = process.env.APP_VERSION ?? '1.1.0';
-const ANDROID_VERSION_CODE = Number(process.env.ANDROID_VERSION_CODE ?? '2026121502');
+const VERSION = process.env.APP_VERSION ?? '1.1.1';
+const ANDROID_VERSION_CODE = Number(process.env.ANDROID_VERSION_CODE ?? '2026121503');
 // Play limits versionCode across all tracks for one package.
 const PLAY_VERSION_CODE_LIMIT = 2_100_000_000;
 const IOS_BUILD_NUMBER = process.env.IOS_BUILD_NUMBER ?? '1';
@@ -116,6 +116,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     allowBackup: false,
     permissions: ['android.permission.POST_NOTIFICATIONS'],
     blockedPermissions: [
+      'com.google.android.gms.permission.AD_ID',
       'android.permission.RECORD_AUDIO',
       'android.permission.READ_EXTERNAL_STORAGE',
       'android.permission.WRITE_EXTERNAL_STORAGE',
@@ -134,6 +135,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   plugins: [
     './plugins/withReleaseSigning',
+    './plugins/withAndroidPushPrivacy',
     ['./plugins/withIosReleaseInfoPlist', { release }],
     'expo-router',
     // Secure storage never asks for biometrics, so no Face ID usage string.
@@ -168,6 +170,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     apnsEnvironment: release ? 'production' : 'development',
     // Android push needs Firebase; without google-services.json the device cannot get a token.
     androidPushConfigured: Boolean(GOOGLE_SERVICES_JSON),
+    iosPushConfigured: process.env.IOS_PUSH_CONFIGURED === 'true',
     privacyPolicyUrl: process.env.PRIVACY_POLICY_URL ?? `${apiUrl()}/privacy`,
     eas: EAS_PROJECT_ID ? { projectId: EAS_PROJECT_ID } : undefined,
   },

@@ -13,6 +13,7 @@ export interface AppConfig {
 
 const extra = (Constants.expoConfig?.extra ?? {}) as Partial<AppConfig> & {
   androidPushConfigured?: boolean;
+  iosPushConfigured?: boolean;
 };
 
 // Web and its API share an origin in both the local preview and production.
@@ -27,7 +28,8 @@ export const config: AppConfig = {
     ? previewOrigin + '/privacy'
     : (extra.privacyPolicyUrl ?? 'http://localhost:8000/privacy'),
   pushAvailable:
-    Platform.OS !== 'web' && (Platform.OS !== 'android' || extra.androidPushConfigured !== false),
+    (Platform.OS === 'android' && extra.androidPushConfigured === true) ||
+    (Platform.OS === 'ios' && extra.iosPushConfigured === true),
 };
 
 export const appVersion: string = Constants.expoConfig?.version ?? '0.0.0';

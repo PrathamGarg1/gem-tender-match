@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, Switch, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ApiClientError } from '@onbusiness/api-client';
@@ -13,7 +13,14 @@ import { useApi } from '../src/api';
 import { Chip, Field, TriChoice, parseWholeNumber } from '../src/components/form';
 import { AppButton, AppText, Banner, Card, Skeleton } from '../src/components/ui';
 import { registerForJobNotifications } from '../src/notifications';
-import { loadPreferences, saveJob, savePreferences } from '../src/storage';
+import { config } from '../src/config';
+import {
+  loadPreferences,
+  loadPushPreference,
+  saveJob,
+  savePreferences,
+  savePushPreference,
+} from '../src/storage';
 import { finishShortlist, pendingShortlist, prepareShortlist } from '../src/shortlist';
 import { useTheme } from '../src/theme';
 
@@ -52,6 +59,9 @@ export default function Preferences() {
   const live = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [started, setStarted] = useState(false);
+  const [alerts, setAlerts] = useState(false);
+  const alertsAvailable = Boolean(query && config.pushAvailable);
+  const changedAlerts = useRef(false);
   const [failedLoad, setFailedLoad] = useState(false);
   const [loadAttempt, reload] = useState(0);
 
@@ -59,6 +69,14 @@ export default function Preferences() {
     live.current = true;
     let active = true;
     setFailedLoad(false);
+    if (alertsAvailable) {
+      void loadPushPreference()
+        .then((preference) => {
+          if (active && !changedAlerts.current)
+            setAlerts(preference ?? (Platform.OS !== 'android' || Number(Platform.Version) >= 33));
+        })
+        .catch(() => undefined);
+    }
     void loadPreferences()
       .then((p) => {
         if (!active) return;
@@ -85,7 +103,7 @@ export default function Preferences() {
       live.current = false;
       active = false;
     };
-  }, [api, query, version, loadAttempt]);
+  }, [api, query, version, loadAttempt, alertsAvailable]);
 
   if (failedLoad)
     return (
@@ -132,16 +150,19 @@ export default function Preferences() {
       }
       const job = await prepareShortlist(api, query, version);
       if (!live.current) return;
+      if (alertsAvailable && alerts && changedAlerts.current) await savePushPreference(true);
       await saveJob({
         ...job,
         preferences: final,
         awaitingPreferences: false,
         includeSearchIntent: true,
+        notificationsDisabled: alertsAvailable && !alerts,
       });
       finishShortlist(query);
       if (!live.current) return;
       router.replace('/analysis/' + encodeURIComponent(job.jobId));
-      void registerForJobNotifications(api, job.jobId, job.token, { prompt: true });
+      if (alertsAvailable && alerts)
+        void registerForJobNotifications(api, job.jobId, job.token, { prompt: true });
     } catch (e) {
       if (live.current) setError(message(e));
     } finally {
@@ -317,6 +338,27 @@ export default function Preferences() {
             When you confirm a shortlist, our server sends the search and your answers to Amazon
             Bedrock in the US for ranking. Leave out personal and confidential details.
           </AppText>
+          {alertsAvailable ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
+              <View style={{ flex: 1, gap: spacing.xs }}>
+                <AppText variant="label">Notify me when checks are ready</AppText>
+                <AppText variant="caption" tone="secondary">
+                  Optional alerts use Firebase and Amazon SNS. Your search and answers stay out of
+                  the notification.
+                </AppText>
+              </View>
+              <Switch
+                testID="notify-when-ready"
+                accessibilityLabel="Notify me when checks are ready"
+                value={alerts}
+                disabled={busy}
+                onValueChange={(value) => {
+                  changedAlerts.current = true;
+                  setAlerts(value);
+                }}
+              />
+            </View>
+          ) : null}
           {error ? <Banner testID="prefs-error" tone="danger" message={error} /> : null}
           <AppButton
             testID="prefs-submit"

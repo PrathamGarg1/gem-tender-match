@@ -22,7 +22,7 @@ from support import SNS_APPS, FakeSns, ScriptedModel, admin_settings, admin_toke
 
 from app.db.database import iso, utcnow
 from app.notifications.gateway import PushError, classify
-from app.notifications.service import BODY, TITLE
+from app.notifications.service import BODY, TITLE, NotificationService
 
 AUTH = {"Authorization": f"Bearer {admin_token()}"}
 DEVICE_TOKEN = "fcm-native-token-" + "x" * 140
@@ -135,10 +135,17 @@ def test_register_stores_only_digest_and_delivers_minimal_push(
     fcm = json.loads(payload["GCM"])["fcmV1Message"]["message"]
     assert fcm["notification"] == {"title": TITLE, "body": BODY}
     assert fcm["data"] == {"job_id": job["job_id"], "url": f"onbusinessgem://analysis/{job['job_id']}"}
+    assert fcm["android"]["notification"] == {
+        "channel_id": "analysis-ready",
+        "sound": "default",
+        "tag": job["job_id"],
+    }
+    assert fcm["android"]["priority"] == "high"
+    assert fcm["android"]["ttl"] == attributes["AWS.SNS.MOBILE.FCM.TTL"]["StringValue"] + "s"
     apns = json.loads(payload["APNS"])
     assert apns["aps"]["alert"] == {
-        "title": "Tender analysis ready",
-        "body": "Open the app to see your best matches.",
+        "title": "Tender checks ready",
+        "body": "Open OnBusiness to compare your matches.",
     }
     assert apns["job_id"] == job["job_id"]
     assert attributes["AWS.SNS.MOBILE.APNS.PUSH_TYPE"]["StringValue"] == "alert"
@@ -152,6 +159,36 @@ def test_register_stores_only_digest_and_delivers_minimal_push(
 
     logs = "\n".join(r.getMessage() + repr(r.__dict__) for r in caplog.records)
     assert DEVICE_TOKEN not in logs and job["job_token"] not in logs
+
+
+def test_repeated_put_after_delivery_and_endpoint_purge_is_idempotent_per_batch(env: Any) -> None:
+    client, sns = env(worker=False)
+    job = start_job(client)
+    c = client.app.state.container
+    with c.db.write() as conn:
+        conn.execute(
+            "UPDATE analysis_jobs SET status='batch_ready', expires_at=? WHERE job_id=?",
+            (iso(utcnow() + timedelta(minutes=5)), job["job_id"]),
+        )
+    assert register(client, job).status_code == 200
+    assert c.notifications._deliver(c.notifications.due_links()[0]) == 1
+    fcm = json.loads(json.loads(sns.published[0][1])["GCM"])["fcmV1Message"]["message"]
+    assert 0 < int(fcm["android"]["ttl"].rstrip("s")) <= 300
+    c.notifications.purge_expired()
+    assert not sns.endpoints
+    # Simulate a lost HTTP acknowledgement, including a worker restart.
+    c.notifications = NotificationService(c, sns)
+    assert register(client, job).json()["registered"]
+    assert not c.notifications.due_links() and not sns.endpoints
+    assert len(sns.published) == 1
+    with c.db.write() as conn:
+        conn.execute("UPDATE analysis_jobs SET current_batch_end=current_batch_end+1")
+    assert register(client, job).status_code == 200
+    assert c.notifications._deliver(c.notifications.due_links()[0]) == 1
+    assert len(sns.published) == 2
+    assert DEVICE_TOKEN not in db_dump(client)
+    c.jobs.expire(utcnow() + timedelta(minutes=6))
+    assert rows(client, "SELECT * FROM idempotency_keys WHERE endpoint_scope='analysis-ready-push'") == []
 
 
 def test_reconciliation_reuses_updates_and_recreates_endpoints(env: Any) -> None:

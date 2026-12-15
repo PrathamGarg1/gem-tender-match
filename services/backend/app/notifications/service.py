@@ -29,13 +29,15 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 TARGET_TTL = timedelta(hours=24)
-TITLE = "Tender analysis ready"
-BODY = "Open the app to see your best matches."
+TITLE = "Tender checks ready"
+BODY = "Open OnBusiness to compare your matches."
 CHANNEL_ID = "analysis-ready"
+PUSH_SCOPE = "analysis-ready-push"
 MAX_DELIVERY_ATTEMPTS = 3
 RETRY_SCAN_S = 30.0
 _DUE_LINKS = (
-    "SELECT l.job_id, l.target_id, t.sns_endpoint_arn, t.token_hmac FROM job_push_targets l "
+    "SELECT l.job_id, l.target_id, t.sns_endpoint_arn, t.token_hmac, j.current_batch_end, j.expires_at "
+    "FROM job_push_targets l "
     "JOIN push_targets t ON t.target_id = l.target_id "
     "JOIN analysis_jobs j ON j.job_id = l.job_id "
     "WHERE l.notified_at IS NULL AND t.enabled = 1 AND t.expires_at > ? "
@@ -50,7 +52,7 @@ _PURGE_TARGETS = (
 )
 
 
-def push_message(job_id: str, deep_link: str) -> tuple[str, dict[str, Any]]:
+def push_message(job_id: str, deep_link: str, ttl: int = 86400) -> tuple[str, dict[str, Any]]:
     """SNS JSON message for FCM HTTP v1 and APNs. Only job_id and the deep link travel."""
     data = {"job_id": job_id, "url": deep_link}
     fcm = {
@@ -58,7 +60,15 @@ def push_message(job_id: str, deep_link: str) -> tuple[str, dict[str, Any]]:
             "message": {
                 "notification": {"title": TITLE, "body": BODY},
                 "data": data,
-                "android": {"priority": "high", "notification": {"channel_id": CHANNEL_ID}},
+                "android": {
+                    "priority": "high",
+                    "ttl": f"{ttl}s",
+                    "notification": {
+                        "channel_id": CHANNEL_ID,
+                        "tag": job_id,
+                        "sound": "default",
+                    },
+                },
             }
         }
     }
@@ -73,8 +83,9 @@ def push_message(job_id: str, deep_link: str) -> tuple[str, dict[str, Any]]:
         "AWS.SNS.MOBILE.APNS.PUSH_TYPE": {"DataType": "String", "StringValue": "alert"},
         "AWS.SNS.MOBILE.APNS.PRIORITY": {"DataType": "String", "StringValue": "10"},
         "AWS.SNS.MOBILE.APNS_SANDBOX.PUSH_TYPE": {"DataType": "String", "StringValue": "alert"},
-        "AWS.SNS.MOBILE.APNS.TTL": {"DataType": "String", "StringValue": "86400"},
-        "AWS.SNS.MOBILE.FCM.TTL": {"DataType": "String", "StringValue": "86400"},
+        "AWS.SNS.MOBILE.APNS.TTL": {"DataType": "String", "StringValue": str(ttl)},
+        "AWS.SNS.MOBILE.APNS_SANDBOX.TTL": {"DataType": "String", "StringValue": str(ttl)},
+        "AWS.SNS.MOBILE.FCM.TTL": {"DataType": "String", "StringValue": str(ttl)},
     }
     return json.dumps(message, separators=(",", ":")), attributes
 
@@ -92,6 +103,11 @@ class NotificationService:
 
     def _device_lock(self, digest: str) -> LockType:
         return self._device_locks[hash(digest) % len(self._device_locks)]
+
+    def _receipt(self, job_id: str, batch_end: int, digest: str) -> str:
+        # A lost PUT response or app restart must not send the same alert twice. Never
+        # keep a device address, an SNS endpoint or even a reusable identifier here.
+        return self.c.hasher.idempotency_key_digest(PUSH_SCOPE, f"{job_id}:{batch_end}:{digest}")
 
     def application_arn(self, platform: str) -> str | None:
         s = self.c.settings
@@ -140,6 +156,12 @@ class NotificationService:
         now = utcnow()
         expires = min(now + TARGET_TTL, parse_iso(job["expires_at"]))
         with self.c.db.read() as conn:
+            receipt = self._receipt(job_id, job["current_batch_end"], digest)
+            if conn.execute(
+                "SELECT 1 FROM idempotency_keys WHERE endpoint_scope=? AND key_digest=? AND expires_at>?",
+                (PUSH_SCOPE, receipt, iso(now)),
+            ).fetchone():
+                return NotificationRegistrationResult(registered=True, expires_at=expires)
             existing = conn.execute(
                 "SELECT target_id, sns_endpoint_arn FROM push_targets WHERE token_hmac = ?", (digest,)
             ).fetchone()
@@ -258,11 +280,15 @@ class NotificationService:
                 ).fetchone()
             if due is None:
                 return 0
-            return self._publish(job_id, target_id, endpoint_arn)
+            return self._publish(due)
 
-    def _publish(self, job_id: str, target_id: str, endpoint_arn: str) -> int:
+    def _publish(self, link: Row) -> int:
+        job_id, target_id, endpoint_arn = link["job_id"], link["target_id"], link["sns_endpoint_arn"]
         scheme = self.c.settings.mobile_deep_link_scheme
-        message, attributes = push_message(job_id, f"{scheme}://analysis/{job_id}")
+        ttl = int((parse_iso(link["expires_at"]) - utcnow()).total_seconds())
+        if ttl < 1:
+            return 0
+        message, attributes = push_message(job_id, f"{scheme}://analysis/{job_id}", min(ttl, 86400))
         key = (job_id, target_id)
         try:
             self.gateway.publish(endpoint_arn, message, attributes)
@@ -278,8 +304,17 @@ class NotificationService:
                 self._drop_link(job_id, target_id)
             return 0
         self._attempts.pop(key, None)
-        self._drop_link(job_id, target_id)
-        log.info("push delivered", extra={"job_id": job_id})
+        receipt = self._receipt(job_id, link["current_batch_end"], link["token_hmac"])
+        with self.c.db.write() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO idempotency_keys (key_digest, endpoint_scope, request_hmac_digest, "
+                "status, created_at, expires_at) VALUES (?, ?, ?, 'completed', ?, ?)",
+                (receipt, PUSH_SCOPE, receipt, iso(utcnow()), link["expires_at"]),
+            )
+            conn.execute(
+                "DELETE FROM job_push_targets WHERE job_id = ? AND target_id = ?", (job_id, target_id)
+            )
+        log.info("push accepted by SNS", extra={"job_id": job_id})
         return 1
 
     def _drop_link(self, job_id: str, target_id: str) -> None:

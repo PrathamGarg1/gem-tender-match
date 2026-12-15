@@ -1,9 +1,12 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { FlatList, View, Pressable, ActivityIndicator } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { TERMINAL_READ_STATUSES } from '@onbusiness/shared-types';
 import { useAnalysis } from '../../src/analysis';
 import { useApi } from '../../src/api';
+import { config } from '../../src/config';
+import { onPushStateChange } from '../../src/notifications';
+import { loadJob, type StoredJob } from '../../src/storage';
 import { RecommendationCard } from '../../src/components/RecommendationCard';
 import { StatusPill } from '../../src/components/StatusPill';
 import {
@@ -17,6 +20,51 @@ import {
 } from '../../src/components/ui';
 import { decodeBid, tenderHref } from '../../src/format';
 import { useTheme } from '../../src/theme';
+
+function AlertStatus({ jobId }: { jobId: string }) {
+  const [state, setState] = useState<StoredJob['notificationStatus']>();
+  const router = useRouter();
+  useEffect(() => {
+    let revision = 0;
+    const refresh = () => {
+      const current = ++revision;
+      void loadJob(jobId)
+        .then((job) => {
+          if (current === revision)
+            setState(job?.notificationsDisabled ? undefined : job?.notificationStatus);
+        })
+        .catch(() => undefined);
+    };
+    refresh();
+    const unsubscribe = onPushStateChange(refresh);
+    return () => {
+      revision++;
+      unsubscribe();
+    };
+  }, [jobId]);
+  if (state === 'registered') {
+    return (
+      <AppText variant="callout" tone="accent" testID="alert-active">
+        We’ll notify you when the checks are ready.
+      </AppText>
+    );
+  }
+  if (state === 'failed' || state === 'denied') {
+    return (
+      <AppButton
+        kind="ghost"
+        label={
+          state === 'denied'
+            ? 'Alerts off · Manage notifications'
+            : 'Alerts unavailable · Retry in Settings'
+        }
+        icon="notifications-off-outline"
+        onPress={() => router.push('/settings')}
+      />
+    );
+  }
+  return null;
+}
 
 export default function AnalysisScreen() {
   const api = useApi();
@@ -167,6 +215,7 @@ export default function AnalysisScreen() {
               ? 'Selecting up to five matches for your business.'
               : 'You can leave this screen. Reopen your analysis from the home page.'}
           </AppText>
+          {config.pushAvailable && phase === 'processing' ? <AlertStatus jobId={jobId} /> : null}
           {current.map((c) => (
             <View key={c.bid_number} style={{ gap: spacing.xs }}>
               <AppText variant="callout" numberOfLines={1}>

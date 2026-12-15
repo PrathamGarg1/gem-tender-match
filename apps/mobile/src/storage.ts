@@ -6,6 +6,7 @@ const PREFS_KEY = 'prefs.v1';
 const RECENT_KEY = 'recent.v1';
 const JOB_INDEX_KEY = 'jobs.v1';
 const PUSH_KEY = 'push.v1';
+const PUSH_PREFERENCE_KEY = 'push.preference.v1';
 const MAX_RECENT = 8;
 const MAX_RECENT_BYTES = 1800;
 export const MAX_JOBS = 5;
@@ -26,6 +27,7 @@ export interface StoredJob {
   /** Only jobs confirmed on the form that discloses search use in ranking. */
   includeSearchIntent?: boolean;
   notificationsDisabled?: boolean;
+  notificationStatus?: 'pending' | 'registered' | 'failed' | 'denied' | 'finished';
 }
 
 export interface StoredPush {
@@ -136,7 +138,7 @@ export async function loadJob(jobId: string): Promise<StoredJob | null> {
 export function updateJob(
   jobId: string,
   token: string,
-  patch: Partial<Pick<StoredJob, 'expiresAt' | 'notificationsDisabled'>>,
+  patch: Partial<Pick<StoredJob, 'expiresAt' | 'notificationsDisabled' | 'notificationStatus'>>,
 ): Promise<void> {
   return update(async () => {
     const job = await readJson<StoredJob>(`job.${jobId}`);
@@ -179,6 +181,15 @@ export async function loadPushRegistration(): Promise<StoredPush | null> {
   return readJson<StoredPush>(PUSH_KEY);
 }
 
+export async function loadPushPreference(): Promise<boolean | null> {
+  const preference = await readJson<boolean>(PUSH_PREFERENCE_KEY);
+  return typeof preference === 'boolean' ? preference : null;
+}
+
+export function savePushPreference(enabled: boolean): Promise<void> {
+  return update(() => writeJson(PUSH_PREFERENCE_KEY, enabled));
+}
+
 async function writePush(push: StoredPush): Promise<void> {
   if (push.jobIds.length) await writeJson(PUSH_KEY, push);
   else await SecureStore.deleteItemAsync(PUSH_KEY, OPTIONS);
@@ -192,7 +203,7 @@ export function savePushRegistration(push: StoredPush): Promise<void> {
 export function deleteAllLocalData(): Promise<void> {
   return update(async () => {
     for (const id of await jobIds()) await removeRecord(id);
-    for (const key of [PREFS_KEY, RECENT_KEY, JOB_INDEX_KEY, PUSH_KEY]) {
+    for (const key of [PREFS_KEY, RECENT_KEY, JOB_INDEX_KEY, PUSH_KEY, PUSH_PREFERENCE_KEY]) {
       await SecureStore.deleteItemAsync(key, OPTIONS);
     }
   });
