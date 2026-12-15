@@ -18,13 +18,9 @@ gradle.beforeSettings { settings ->
         settings.pluginManagement.repositories.maven {
             url = central
             content {
-                includeGroup 'org.jetbrains.kotlin'
-                includeGroup 'org.jetbrains'
-                includeGroup 'com.google.guava'
-                includeGroup 'com.google.code.gson'
-                includeGroup 'com.squareup'
-                includeGroup 'com.google.errorprone'
-                includeGroup 'org.checkerframework'
+                // Guava and Kotlin also need annotation jars, parent POMs and BOMs.
+                // Keep plugin markers on their original portal.
+                excludeModuleByRegex '.*', '.*[.]gradle[.]plugin'
             }
         }
         settings.pluginManagement.repositories.gradlePluginPortal()

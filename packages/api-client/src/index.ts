@@ -146,7 +146,7 @@ export function createApi(options: ClientOptions) {
           (entry) =>
             entry?.relation?.includes('delegate_permission/common.handle_all_urls') &&
             entry?.target?.namespace === 'android_app' &&
-            entry.target.package_name === 'in.onbusiness.gemtendermatch.direct' &&
+            entry.target.package_name === 'in.onbusiness.gemtendermatch' &&
             Array.isArray(entry.target.sha256_cert_fingerprints) &&
             entry.target.sha256_cert_fingerprints.some(
               (cert: unknown) =>
@@ -155,7 +155,7 @@ export function createApi(options: ClientOptions) {
         )
       )
         return null;
-      const url = origin + '/downloads/onbusiness-tenders-direct.apk';
+      const url = origin + '/downloads/onbusiness-tenders.apk';
       const apk = await timedFetch(url, { ...init, method: 'HEAD' });
       return apk.ok &&
         apk.headers.get('Content-Type') === 'application/vnd.android.package-archive' &&

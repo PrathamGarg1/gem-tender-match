@@ -32,10 +32,10 @@ function jsonResponse(status: number, body: unknown): Response {
 }
 
 describe('api client', () => {
-  it('offers Direct on the web only with a valid association and an available APK', async () => {
+  it('offers the signed update on the web only with a valid association and an available APK', async () => {
     const target = {
       namespace: 'android_app',
-      package_name: 'in.onbusiness.gemtendermatch.direct',
+      package_name: 'in.onbusiness.gemtendermatch',
       sha256_cert_fingerprints: ['FA:CE'],
     };
     const endpoint = 'https://api.example.test';
@@ -68,7 +68,7 @@ describe('api client', () => {
     target.sha256_cert_fingerprints = [Array(32).fill('FD').join(':')];
     expect(await api.androidDownload()).toBeNull();
     size = 125;
-    expect(await api.androidDownload()).toBe(endpoint + '/downloads/onbusiness-tenders-direct.apk');
+    expect(await api.androidDownload()).toBe(endpoint + '/downloads/onbusiness-tenders.apk');
     expect(requests).toEqual(['GET', 'GET', 'HEAD', 'GET', 'HEAD']);
   });
 

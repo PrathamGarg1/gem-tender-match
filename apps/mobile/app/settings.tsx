@@ -41,10 +41,10 @@ function AndroidDownload() {
   if (!url) return null;
   return (
     <Card>
-      <SectionTitle>OnBusiness Tenders Direct</SectionTitle>
+      <SectionTitle>OnBusiness Tenders for Android</SectionTitle>
       <AppText variant="callout" tone="secondary">
-        Keep your searches and preferences on Android. Direct installs separately from the original
-        app. Each app keeps its own data.
+        Install the app or update a previous APK without losing your saved searches. If you
+        installed through Google Play, use Play for updates.
       </AppText>
       <AppButton
         kind="secondary"
