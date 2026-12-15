@@ -15,6 +15,7 @@ from app.container import Container
 router = APIRouter(include_in_schema=False)
 
 _JOB_ID = re.compile(r"^[A-Za-z0-9-]{8,64}$")
+_ANDROID_CERT = re.compile(r"(?:[0-9A-F]{2}:){31}[0-9A-F]{2}")
 _PAGE_HEADERS = {
     "Cache-Control": "public, max-age=3600",
     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
@@ -76,16 +77,32 @@ def privacy() -> HTMLResponse:
     return _page("Privacy - OnBusiness Tenders", PRIVACY_BODY)
 
 
+def _android_signers(raw: str) -> tuple[list[str], list[str]]:
+    """Accept the original comma-separated list and isolate certificates for the Direct package."""
+    standard: list[str] = []
+    direct: list[str] = []
+    for token in raw.split(","):
+        value = token.strip().upper()
+        destination = direct if value.startswith("DIRECT=") else standard
+        cert = value.removeprefix("DIRECT=").strip()
+        if _ANDROID_CERT.fullmatch(cert) and cert not in destination:
+            destination.append(cert)
+    return standard, direct
+
+
 @router.get("/analysis/{job_id}", response_class=HTMLResponse)
 def analysis_landing(job_id: str, container: Container = Depends(get_container)) -> HTMLResponse:
     """Opened only when the app is not installed. Reveals nothing about the job."""
-    scheme = container.settings.mobile_deep_link_scheme
-    link = f"{scheme}://analysis/{job_id}" if _JOB_ID.match(job_id) else f"{scheme}://"
+    settings = container.settings
+    suffix = f"analysis/{job_id}" if _JOB_ID.fullmatch(job_id) else ""
+    link = f"{settings.mobile_deep_link_scheme}://{suffix}"
     body = (
         "<h1>Open in OnBusiness Tenders</h1>"
         "<p>This link opens an analysis in the OnBusiness Tenders app on the phone that started it.</p>"
         f'<p><a href="{html.escape(link, quote=True)}">Open the app</a></p>'
     )
+    if _android_signers(settings.android_cert_sha256)[1]:
+        body += f'<p><a href="onbusinessgemdirect://{suffix}">Open OnBusiness Tenders Direct</a></p>'
     response = _page("OnBusiness Tenders", body)
     response.headers["Cache-Control"] = "no-store"
     return response
@@ -108,19 +125,20 @@ def apple_app_site_association(container: Container = Depends(get_container)) ->
 @router.get("/.well-known/assetlinks.json")
 def android_asset_links(container: Container = Depends(get_container)) -> JSONResponse:
     s = container.settings
-    fingerprints = [f.strip().upper() for f in s.android_cert_sha256.split(",") if f.strip()]
-    statements = (
-        [
-            {
-                "relation": ["delegate_permission/common.handle_all_urls"],
-                "target": {
-                    "namespace": "android_app",
-                    "package_name": s.android_application_id,
-                    "sha256_cert_fingerprints": fingerprints,
-                },
-            }
-        ]
+    standard, direct = _android_signers(s.android_cert_sha256)
+    statements = [
+        {
+            "relation": ["delegate_permission/common.handle_all_urls"],
+            "target": {
+                "namespace": "android_app",
+                "package_name": package,
+                "sha256_cert_fingerprints": fingerprints,
+            },
+        }
+        for package, fingerprints in (
+            (s.android_application_id, standard),
+            (f"{s.android_application_id}.direct", direct),
+        )
         if fingerprints
-        else []
-    )
+    ]
     return JSONResponse(statements, headers={"Cache-Control": "public, max-age=3600"})

@@ -23,6 +23,39 @@ const PERMISSION_TEXT: Record<Permission, string> = {
 const PUSH_UNAVAILABLE_TEXT =
   'Not available in this version of the app. Keep the analysis screen open, or reopen it later from the home screen, to see results.';
 
+function AndroidDownload() {
+  const api = useApi();
+  const [url, setUrl] = useState<string | null>(null);
+  useFocusEffect(
+    useCallback(() => {
+      const controller = new AbortController();
+      void api
+        .androidDownload(controller.signal)
+        .catch(() => null)
+        .then((file) => {
+          if (!controller.signal.aborted) setUrl(file);
+        });
+      return () => controller.abort();
+    }, [api]),
+  );
+  if (!url) return null;
+  return (
+    <Card>
+      <SectionTitle>OnBusiness Tenders Direct</SectionTitle>
+      <AppText variant="callout" tone="secondary">
+        Keep your searches and preferences on Android. Direct installs separately from the original
+        app. Each app keeps its own data.
+      </AppText>
+      <AppButton
+        kind="secondary"
+        label="Download Android APK"
+        icon="download-outline"
+        onPress={() => window.location.assign(url)}
+      />
+    </Card>
+  );
+}
+
 export default function Settings() {
   const router = useRouter();
   const api = useApi();
@@ -130,10 +163,15 @@ export default function Settings() {
         />
       </Card>
       {notice ? <Banner tone="caution" message={notice} /> : null}
+      {Platform.OS === 'web' ? <AndroidDownload /> : null}
       <Card>
         <SectionTitle>Notifications</SectionTitle>
         <AppText testID="notification-state">
-          {config.pushAvailable ? PERMISSION_TEXT[permission] : PUSH_UNAVAILABLE_TEXT}
+          {Platform.OS === 'web'
+            ? 'Keep this tab open during analysis. Results appear here automatically.'
+            : config.pushAvailable
+              ? PERMISSION_TEXT[permission]
+              : PUSH_UNAVAILABLE_TEXT}
         </AppText>
         {config.pushAvailable && permission === 'denied' ? (
           <AppButton
@@ -170,9 +208,10 @@ export default function Settings() {
           database or logs. It can reuse the ranking in memory for five minutes if you reconnect.
         </AppText>
         <AppText variant="callout">
-          If you allow notifications, your phone&apos;s notification address is kept in protected
-          form for at most 24 hours, only to tell you an analysis is ready. Analyses expire after 24
-          hours.
+          {config.pushAvailable
+            ? 'If you allow notifications, we keep a protected reference to this phone for up to 24 hours to tell you when results are ready. '
+            : ''}
+          Analyses expire after 24 hours.
         </AppText>
         <AppButton
           kind="ghost"

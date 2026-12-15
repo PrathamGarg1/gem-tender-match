@@ -82,3 +82,61 @@ def test_unpublished_catalog_must_fail_in_production() -> None:
         for check in [smoke.ready, smoke.search]:
             with pytest.raises(AssertionError):
                 check()
+
+
+def test_web_android_release_requires_both_signers_and_preserves_full_store_checks() -> None:
+    associations = [
+        {
+            "target": {
+                "namespace": "android_app",
+                "package_name": name,
+                "sha256_cert_fingerprints": [":".join([cert] * 32)],
+            },
+            "relation": ["delegate_permission/common.handle_all_urls"],
+        }
+        for name, cert in [(BUNDLE_ID, "AA"), (BUNDLE_ID + ".direct", "BB")]
+    ]
+
+    def route(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("assetlinks.json"):
+            return httpx.Response(200, json=associations)
+        return httpx.Response(200, json={})
+
+    smoke = Smoke("https://api.example", False, web_and_android=True)
+    smoke.client.close()
+    with httpx.Client(transport=httpx.MockTransport(route)) as client:
+        smoke.client = client
+        assert "Apple release deferred" in smoke.public_pages()
+        smoke.web_and_android = False
+        with pytest.raises(AssertionError, match="iOS team ID"):
+            smoke.public_pages()
+        smoke.web_and_android = True
+        associations.pop()
+        with pytest.raises(AssertionError, match="Direct signing"):
+            smoke.public_pages()
+
+
+def test_download_probe_requests_four_bytes_and_rejects_html() -> None:
+    visited = []
+    content_type = "application/vnd.android.package-archive"
+
+    def route(request: httpx.Request) -> httpx.Response:
+        name = request.url.path.split("/")[-1]
+        visited.append(name)
+        if request.method == "HEAD":
+            return httpx.Response(
+                200,
+                headers={"Content-Length": "999", "Content-Type": content_type, "Content-Disposition": name},
+            )
+        assert request.headers["range"] == "bytes=0-3"
+        return httpx.Response(206, headers={"Content-Range": "bytes 0-3/999"}, content=b"PK\x03\x04")
+
+    smoke = Smoke("https://api.example", False, web_and_android=True)
+    smoke.client.close()
+    with httpx.Client(transport=httpx.MockTransport(route)) as client:
+        smoke.client = client
+        assert "Direct" in smoke.downloads()
+        assert visited == ["onbusiness-tenders.apk"] * 2 + ["onbusiness-tenders-direct.apk"] * 2
+        content_type = "text/html"
+        with pytest.raises(AssertionError, match="wrong APK type"):
+            smoke.downloads()

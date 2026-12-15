@@ -36,12 +36,42 @@ def test_app_link_association_files(tmp_path: Path) -> None:
     with client_for(tmp_path) as client:
         assert client.get("/.well-known/apple-app-site-association").json() == {"applinks": {"details": []}}
         assert client.get("/.well-known/assetlinks.json").json() == []
-    with client_for(tmp_path, ios_team_id="ABCDE12345", android_cert_sha256="aa:bb , cc:dd") as client:
+    first, second = ":".join(["aa"] * 32), ":".join(["cc"] * 32)
+    with client_for(tmp_path, ios_team_id="ABCDE12345", android_cert_sha256=f"{first} , {second}") as client:
         apple = client.get("/.well-known/apple-app-site-association").json()
         assert apple["applinks"]["details"][0]["appIDs"] == ["ABCDE12345.in.onbusiness.gemtendermatch"]
         assert apple["applinks"]["details"][0]["components"][0]["/"] == "/analysis/*"
         android = client.get("/.well-known/assetlinks.json").json()
-        assert android[0]["target"]["sha256_cert_fingerprints"] == ["AA:BB", "CC:DD"]
+        assert len(android) == 1
+        assert android[0]["target"]["sha256_cert_fingerprints"] == [first.upper(), second.upper()]
+
+
+def test_direct_links_do_not_delegate_a_signer_to_the_wrong_package(tmp_path: Path) -> None:
+    main, direct = ":".join(["AB"] * 32), ":".join(["cd"] * 32)
+    raw = f" {main} , direct={direct}, direct=xx, {main}, other={main}, direct={direct} "
+    with client_for(tmp_path, android_cert_sha256=raw) as client:
+        data = client.get("/.well-known/assetlinks.json").json()
+        assert {
+            item["target"]["package_name"]: item["target"]["sha256_cert_fingerprints"] for item in data
+        } == {
+            "in.onbusiness.gemtendermatch": [main],
+            "in.onbusiness.gemtendermatch.direct": [direct.upper()],
+        }
+        landing = client.get("/analysis/abcd-12345").text
+        assert 'href="onbusinessgemdirect://analysis/abcd-12345"' in landing
+        assert 'href="onbusinessgem://analysis/abcd-12345"' in landing
+        assert "<script>" not in client.get("/analysis/%3Cscript%3E").text
+
+
+def test_direct_only_and_malformed_signers(tmp_path: Path) -> None:
+    direct = ":".join(["21"] * 32)
+    with client_for(tmp_path, android_cert_sha256=f"bad,direct={direct}") as client:
+        statements = client.get("/.well-known/assetlinks.json").json()
+        assert len(statements) == 1
+        assert statements[0]["target"]["package_name"] == "in.onbusiness.gemtendermatch.direct"
+    with client_for(tmp_path, android_cert_sha256="direct=00:11, invalid") as client:
+        assert client.get("/.well-known/assetlinks.json").json() == []
+        assert "onbusinessgemdirect:" not in client.get("/analysis/abcd-12345").text
 
 
 def test_analysis_landing_reveals_nothing_and_escapes(tmp_path: Path) -> None:

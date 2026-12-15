@@ -133,6 +133,36 @@ export function createApi(options: ClientOptions) {
     async live() {
       return unwrap(await client.GET('/v1/health/live'));
     },
+    /** Public files on the API origin. Never forward account or job tokens to these requests. */
+    async androidDownload(signal?: AbortSignal): Promise<string | null> {
+      const origin = new URL(options.baseUrl).origin;
+      const init: RequestInit = { signal, credentials: 'omit', redirect: 'error' };
+      const config = await timedFetch(origin + '/.well-known/assetlinks.json', init);
+      if (!config.ok) return null;
+      const links: unknown = await config.json();
+      if (
+        !Array.isArray(links) ||
+        !links.some(
+          (entry) =>
+            entry?.relation?.includes('delegate_permission/common.handle_all_urls') &&
+            entry?.target?.namespace === 'android_app' &&
+            entry.target.package_name === 'in.onbusiness.gemtendermatch.direct' &&
+            Array.isArray(entry.target.sha256_cert_fingerprints) &&
+            entry.target.sha256_cert_fingerprints.some(
+              (cert: unknown) =>
+                typeof cert === 'string' && /^(?:[A-F0-9]{2}:){31}[A-F0-9]{2}$/i.test(cert),
+            ),
+        )
+      )
+        return null;
+      const url = origin + '/downloads/onbusiness-tenders-direct.apk';
+      const apk = await timedFetch(url, { ...init, method: 'HEAD' });
+      return apk.ok &&
+        apk.headers.get('Content-Type') === 'application/vnd.android.package-archive' &&
+        Number(apk.headers.get('Content-Length')) > 0
+        ? url
+        : null;
+    },
     async feed(params: {
       cursor?: string | null;
       limit?: number;

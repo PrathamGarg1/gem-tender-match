@@ -21,7 +21,7 @@ embedding model directory is missing, or the fake-GeM switch is on.
 | `PRIVACY_POLICY_URL` | unset | Defaults to `{API_PUBLIC_URL}/privacy` |
 | `MOBILE_DEEP_LINK_SCHEME` | `onbusinessgem` | |
 | `IOS_TEAM_ID`, `IOS_BUNDLE_IDENTIFIER` | unset, `in.onbusiness.gemtendermatch` | Served in `apple-app-site-association` |
-| `ANDROID_APPLICATION_ID`, `ANDROID_CERT_SHA256` | `in.onbusiness.gemtendermatch`, empty | Served in `assetlinks.json`; comma-separated signing certificate SHA-256 values |
+| `ANDROID_APPLICATION_ID`, `ANDROID_CERT_SHA256` | `in.onbusiness.gemtendermatch`, empty | Comma-separated SHA-256 certificate fingerprints for Android App Links. Each fingerprint contains 32 colon-separated hex bytes. Prefix each Direct certificate with `direct=` to associate it only with the separate `.direct` package. Malformed entries are ignored. |
 | `TRUSTED_PROXY_HOPS` | `1` | Proxies in front of the app (the ALB) when reading `X-Forwarded-For` |
 
 ## Storage

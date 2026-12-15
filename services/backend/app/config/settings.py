@@ -70,7 +70,7 @@ class Settings(BaseSettings):
     ios_bundle_identifier: str = "in.onbusiness.gemtendermatch"
     android_application_id: str = "in.onbusiness.gemtendermatch"
     android_cert_sha256: str = Field(
-        default="", description="Comma-separated signing certificate SHA-256 fingerprints"
+        default="", description="Comma-separated SHA-256 fingerprints. Prefix Direct builds with direct=."
     )
 
     gem_user_agent: str = DEFAULT_GEM_USER_AGENT

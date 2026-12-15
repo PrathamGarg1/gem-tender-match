@@ -32,6 +32,46 @@ function jsonResponse(status: number, body: unknown): Response {
 }
 
 describe('api client', () => {
+  it('offers Direct on the web only with a valid association and an available APK', async () => {
+    const target = {
+      namespace: 'android_app',
+      package_name: 'in.onbusiness.gemtendermatch.direct',
+      sha256_cert_fingerprints: ['FA:CE'],
+    };
+    const endpoint = 'https://api.example.test';
+    const requests: string[] = [];
+    let size = 0;
+    const api = createApi({
+      baseUrl: endpoint + '/',
+      getAccessToken: () => 'unused',
+      fetch: async (input, init) => {
+        const req = new Request(input, init);
+        expect(req.headers.has('Authorization')).toBe(false);
+        expect(req.credentials).toBe('omit');
+        expect(req.redirect).toBe('error');
+        requests.push(req.method);
+        if (req.method === 'GET') {
+          expect(req.url).toBe(endpoint + '/.well-known/assetlinks.json');
+          return jsonResponse(200, [
+            { target, relation: ['delegate_permission/common.handle_all_urls'] },
+          ]);
+        }
+        return new Response(null, {
+          headers: {
+            'Content-Type': 'application/vnd.android.package-archive',
+            'Content-Length': String(size),
+          },
+        });
+      },
+    });
+    expect(await api.androidDownload()).toBeNull();
+    target.sha256_cert_fingerprints = [Array(32).fill('FD').join(':')];
+    expect(await api.androidDownload()).toBeNull();
+    size = 125;
+    expect(await api.androidDownload()).toBe(endpoint + '/downloads/onbusiness-tenders-direct.apk');
+    expect(requests).toEqual(['GET', 'GET', 'HEAD', 'GET', 'HEAD']);
+  });
+
   it('targets only paths present in the committed OpenAPI document', () => {
     const paths = Object.keys((openapi as { paths: Record<string, unknown> }).paths);
     expect(paths).toContain('/v1/search');

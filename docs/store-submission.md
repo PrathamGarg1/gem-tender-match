@@ -2,6 +2,17 @@
 
 Check [release readiness](release-readiness.md) before store submission. JavaScript bundles and generated native projects have separate checks from signed install and device acceptance.
 
+## Web and Android Direct
+
+The original application uses `in.onbusiness.gemtendermatch`. An update to that package must use the accepted signing identity. A Google Play service account authenticates the Publisher API. It cannot sign an Android package or replace a lost upload key.
+
+The separately installed Direct app uses `in.onbusiness.gemtendermatch.direct` and `onbusinessgemdirect`. Its preferences, saved searches and job tokens live in its own private storage. Preserve the Direct key for updates. Keep both the keystore and password outside this checkout and every CI artifact.
+
+1. Use the release branch's `unsigned-direct` artifact, verify the GitHub archive digest and the enclosed `SHA256SUMS`, then sign locally using the Direct identity. Check the package name, version code, certificate digest and APK signatures before distribution.
+2. Place the verified APK at `/var/www/onbusiness-downloads/onbusiness-tenders-direct.apk` using an atomic rename on the same filesystem. Keep the original `onbusiness-tenders.apk` intact. [The download service](../scripts/deploy/serve_android.py) binds to `ONBUSINESS_APK_BIND` on port 8088. Use the instance's private address behind the load balancer, a non-root service user and read-only access to the files.
+3. Configure Android App Links using the [certificate mapping](environment.md). A Direct fingerprint belongs only to the separate Direct package. The web settings screen checks that association and the APK headers before offering the download.
+4. Run `uv run python ../../scripts/deploy/smoke_test.py https://api.mobile.onbusiness.in --web-and-android` from `services/backend`. This checks the web app, public dashboard, login flow, both Android package associations and byte-range downloads. The full store check without this flag also requires Apple App Links. Verify the SHA-256 of a complete public download and install it on a clean Android device.
+
 ## Owner-supplied items
 
 | Item | Used for | Where it goes |

@@ -3,6 +3,7 @@
 
     cd services/backend
     uv run python ../../scripts/deploy/smoke_test.py https://api.mobile.onbusiness.in
+    uv run python ../../scripts/deploy/smoke_test.py https://api.mobile.onbusiness.in --web-and-android
     uv run python ../../scripts/deploy/smoke_test.py http://127.0.0.1:8000 --local
 
 Checks: HTTP to HTTPS redirect, TLS, live and ready health, one catalog search, the public
@@ -31,14 +32,14 @@ BUNDLE_ID = "in.onbusiness.gemtendermatch"
 FINGERPRINT = re.compile(r"(?:[0-9A-F]{2}:){31}[0-9A-F]{2}", re.IGNORECASE)
 
 
-def android_links(data: list[dict]) -> bool:
+def android_links(data: list[dict], package: str = BUNDLE_ID) -> bool:
     for statement in data:
         target = statement.get("target", {})
         fingerprints = target.get("sha256_cert_fingerprints", [])
         if (
             "delegate_permission/common.handle_all_urls" in statement.get("relation", [])
             and target.get("namespace") == "android_app"
-            and target.get("package_name") == BUNDLE_ID
+            and target.get("package_name") == package
             and fingerprints
             and all(FINGERPRINT.fullmatch(value) for value in fingerprints)
         ):
@@ -58,9 +59,10 @@ def apple_links(data: dict) -> bool:
 
 
 class Smoke:
-    def __init__(self, base: str, local: bool) -> None:
+    def __init__(self, base: str, local: bool, *, web_and_android: bool = False) -> None:
         self.base = base.rstrip("/")
         self.local = local
+        self.web_and_android = web_and_android
         self.client = httpx.Client(timeout=20.0, follow_redirects=False)
         self.failures = 0
         self.warnings = 0
@@ -133,15 +135,58 @@ class Smoke:
             expect(r.status_code == 200, f"{path} returned {r.status_code}")
             if path.endswith("assetlinks.json") and not android_links(r.json()):
                 missing.append("Android signing fingerprint")
-            if path.endswith("association") and not apple_links(r.json()):
+            if (
+                path.endswith("assetlinks.json")
+                and self.web_and_android
+                and not android_links(r.json(), BUNDLE_ID + ".direct")
+            ):
+                missing.append("Direct signing fingerprint")
+            if path.endswith("association") and not self.web_and_android and not apple_links(r.json()):
                 missing.append("iOS team ID")
         if missing and not self.local:
             raise AssertionError("app links missing " + " and ".join(missing))
+        if self.web_and_android:
+            return "privacy, original Android and Direct associations verified. Apple release deferred"
         return (
             "privacy served, app identities optional locally"
             if self.local
             else "privacy and app links verified"
         )
+
+    def seller(self) -> str:
+        for path in ("/", "/settings", "/results", "/preferences"):
+            page = self.get(path)
+            expect(
+                page.status_code == 200 and "/_expo/static/" in page.text, f"seller shell missing at {path}"
+            )
+            expect(
+                "script-src 'self'" in page.headers.get("Content-Security-Policy", ""), "missing seller CSP"
+            )
+            expect("no-store" in page.headers.get("Cache-Control", ""), "stale seller shell could be cached")
+        return "web entry and shared routes served"
+
+    def downloads(self) -> str:
+        for suffix in ("", "-direct"):
+            filename = f"onbusiness-tenders{suffix}.apk"
+            url = self.base + "/downloads/" + filename
+            head = self.client.head(url)
+            expect(head.status_code == 200, f"{filename} returned {head.status_code}")
+            expect(
+                head.headers.get("Content-Type") == "application/vnd.android.package-archive",
+                "wrong APK type",
+            )
+            size = int(head.headers.get("Content-Length", "0"))
+            expect(
+                size > 0 and filename in head.headers.get("Content-Disposition", ""), "invalid APK metadata"
+            )
+            with self.client.stream("GET", url, headers={"Range": "bytes=0-3"}) as start:
+                expect(start.status_code == 206, f"resuming {filename} failed")
+                expect(start.headers.get("Content-Range") == f"bytes 0-3/{size}", "wrong APK size")
+                expect(
+                    start.headers.get("Content-Length") == "4" and start.read() == b"PK\x03\x04",
+                    "invalid APK header",
+                )
+        return "original and Direct download headers and byte ranges verified"
 
     def admin(self) -> str:
         r = self.get("/admin/")
@@ -156,6 +201,17 @@ class Smoke:
             expect(self.get("/v1/admin/me").status_code == 200, "local dashboard unavailable")
             return "local dashboard and headers"
         expect(bool(config.get("clientId")) and bool(config.get("cognitoDomain")), "admin config incomplete")
+        if self.web_and_android:
+            expect(config.get("publicOverview") is True, "login-free catalog overview is disabled")
+            overview = self.get("/admin/overview.json")
+            expect(overview.status_code == 200, "public overview unavailable")
+            data = overview.json()
+            expect(
+                data.get("runs") == [] and data["status"].get("current_run") is None,
+                "private history exposed",
+            )
+            feed = self.get("/v1/tenders?limit=1").raise_for_status().json()
+            expect(feed["catalog_version"] == data["status"]["catalog_version"], "catalog versions disagree")
         return "headers and configuration"
 
     def admin_auth(self) -> str:
@@ -203,6 +259,9 @@ class Smoke:
         self.check("ready", self.ready)
         self.check("search", self.search)
         self.check("public pages", self.public_pages)
+        if self.web_and_android:
+            self.check("seller web app", self.seller)
+            self.check("Android downloads", self.downloads)
         self.check("admin dashboard", self.admin)
         if not self.local:
             self.check("admin authentication", self.admin_auth)
@@ -222,12 +281,19 @@ def main() -> int:
     )
     parser.add_argument("base_url")
     parser.add_argument(
+        "--web-and-android",
+        action="store_true",
+        help="require seller web, public overview and both Android downloads. Defer Apple identity validation.",
+    )
+    parser.add_argument(
         "--local", action="store_true", help="plain HTTP local server: skip TLS, HSTS and Cognito"
     )
     args = parser.parse_args()
     if not args.local and not args.base_url.startswith("https://"):
         parser.error("use an https:// URL, or --local for a local server")
-    smoke = Smoke(args.base_url, args.local)
+    if args.local and args.web_and_android:
+        parser.error("the Web and Android release checks require the HTTPS deployment")
+    smoke = Smoke(args.base_url, args.local, web_and_android=args.web_and_android)
     try:
         return smoke.run()
     finally:

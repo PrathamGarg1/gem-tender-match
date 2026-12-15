@@ -150,6 +150,61 @@ test('Seller searches, checks documents while answering, gets five matches and v
   await expect(button(page, /Search again/)).toHaveCount(0);
 });
 
+test('Settings offer the separate Android build only when its app link and file exist', async ({
+  page,
+}) => {
+  const download = button(page, 'Download Android APK');
+  let configured = false;
+  let fileReady = false;
+  const requests = [];
+  await page.route('**/.well-known/assetlinks.json', (route) =>
+    route.fulfill({
+      json: configured
+        ? [
+            {
+              relation: ['delegate_permission/common.handle_all_urls'],
+              target: {
+                namespace: 'android_app',
+                package_name: 'in.onbusiness.gemtendermatch.direct',
+                sha256_cert_fingerprints: [Array(32).fill('FF').join(':')],
+              },
+            },
+          ]
+        : [],
+    }),
+  );
+  await page.route('**/downloads/onbusiness-tenders-direct.apk', (route) => {
+    const method = route.request().method();
+    requests.push(method);
+    return route.fulfill({
+      headers: {
+        'Content-Type': fileReady ? 'application/vnd.android.package-archive' : 'text/html',
+        'Content-Disposition': 'attachment; filename="onbusiness-tenders-direct.apk"',
+        'Content-Length': '4',
+      },
+      body: method === 'GET' ? 'test' : '',
+    });
+  });
+  await page.goto('/settings');
+  await expect(page.getByText('Your data', { exact: true })).toBeVisible();
+  await expect(download).toHaveCount(0);
+  expect(requests).toEqual([]);
+  configured = true;
+  await page.reload();
+  await expect.poll(() => requests.slice()).toEqual(['HEAD']);
+  await expect(download).toHaveCount(0);
+  fileReady = true;
+  await page.reload();
+  await expect(download).toBeVisible();
+  const pending = page.waitForEvent('download');
+  await download.click();
+  const apk = await pending;
+  expect(apk.suggestedFilename()).toBe('onbusiness-tenders-direct.apk');
+  expect(await apk.failure()).toBeNull();
+  expect(requests).toEqual(['HEAD', 'HEAD', 'GET']);
+  await apk.delete();
+});
+
 for (const [width, height, mode] of [
   [320, 690, 'light'],
   [375, 812, 'dark'],

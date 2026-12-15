@@ -1,14 +1,34 @@
 // Used only on a hosted Android runner after dependency resolution fails.
-// Keep repository order, content filters, versions and plugin sources intact.
+// Keep the pinned plugin versions and use the Google mirror for Central artifacts.
+def central = 'https://maven-central.storage-download.googleapis.com/maven2/'
 def useCentralMirror = { repositories ->
     repositories.withType(MavenArtifactRepository).all { repo ->
         if (repo.url?.toString()?.replaceAll('/+$', '') == 'https://repo.maven.apache.org/maven2') {
-            repo.url = 'https://maven-central.storage-download.googleapis.com/maven2/'
+            repo.url = central
         }
     }
 }
 
 gradle.beforeSettings { settings ->
+    // Expo's generated root settings include two builds without declaring repositories.
+    // The default plugin portal redirects ordinary classpath dependencies back to Central,
+    // defeating a retry when Central rate-limits the runner. Keep using the portal for plugins.
+    def checkout = System.getenv('GITHUB_WORKSPACE')
+    if (checkout && settings.settingsDir == new File(checkout, 'apps/mobile/android')) {
+        settings.pluginManagement.repositories.maven {
+            url = central
+            content {
+                includeGroup 'org.jetbrains.kotlin'
+                includeGroup 'org.jetbrains'
+                includeGroup 'com.google.guava'
+                includeGroup 'com.google.code.gson'
+                includeGroup 'com.squareup'
+                includeGroup 'com.google.errorprone'
+                includeGroup 'org.checkerframework'
+            }
+        }
+        settings.pluginManagement.repositories.gradlePluginPortal()
+    }
     useCentralMirror(settings.pluginManagement.repositories)
     useCentralMirror(settings.dependencyResolutionManagement.repositories)
 }
