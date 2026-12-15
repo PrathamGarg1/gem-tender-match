@@ -34,11 +34,18 @@ for attempt in 1 2 3; do
   if [[ $attempt == 3 ]] || ! grep -Eq 'could not resolve plugin artifact|Could not (GET|HEAD) .https://|Could not download .*\.jar' "$RUNNER_TEMP/android-build.log"; then
     exit 1
   fi
-  if grep -Fq "could not resolve plugin artifact 'org.gradle.toolchains.foojay-resolver-convention:" "$RUNNER_TEMP/android-build.log"; then
-    [[ $("$JAVA_HOME/bin/javac" -version) == "javac 17."* ]]
-    node scripts/ci/react_native_build_tools.cjs local-jdk
-  elif grep -Fq "could not resolve plugin artifact 'com.ncorti.ktfmt.gradle:" "$RUNNER_TEMP/android-build.log"; then
-    node scripts/ci/react_native_build_tools.cjs unused-formatter
+  if [[ $attempt == 1 ]]; then
+    marker="org/jetbrains/kotlin/jvm/org.jetbrains.kotlin.jvm.gradle.plugin/2.2.0/org.jetbrains.kotlin.jvm.gradle.plugin-2.2.0.pom"
+    for host in repo.maven.apache.org maven-central.storage-download.googleapis.com; do
+      curl -sSLI --max-time 12 -o /dev/null -w "$host %{http_code}\n" "https://$host/maven2/$marker" || true
+    done
+    resolver=org.gradle.toolchains.foojay-resolver-convention.gradle.plugin
+    curl -sSLI --max-time 12 -o /dev/null -w 'plugins.gradle.org %{http_code}\n' \
+      "https://plugins.gradle.org/m2/org/gradle/toolchains/foojay-resolver-convention/$resolver/1.0.0/$resolver-1.0.0.pom" || true
+    echo "Retrying via Google's Maven Central mirror."
+    init_dir="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+    mkdir -p "$init_dir"
+    cp scripts/ci/central-mirror.gradle "$init_dir/onbusiness-central.gradle"
   fi
   echo "Gradle dependency lookup failed. Retrying with the pinned runtime dependencies."
   sleep "$((attempt * 15))"

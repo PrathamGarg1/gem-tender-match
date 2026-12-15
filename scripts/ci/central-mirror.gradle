@@ -1,0 +1,18 @@
+// Used only on a hosted Android runner after dependency resolution fails.
+// Keep repository order, content filters, versions and plugin sources intact.
+def useCentralMirror = { repositories ->
+    repositories.withType(MavenArtifactRepository).all { repo ->
+        if (repo.url?.toString()?.replaceAll('/+$', '') == 'https://repo.maven.apache.org/maven2') {
+            repo.url = 'https://maven-central.storage-download.googleapis.com/maven2/'
+        }
+    }
+}
+
+gradle.beforeSettings { settings ->
+    useCentralMirror(settings.pluginManagement.repositories)
+    useCentralMirror(settings.dependencyResolutionManagement.repositories)
+}
+gradle.beforeProject { project ->
+    useCentralMirror(project.buildscript.repositories)
+    useCentralMirror(project.repositories)
+}
