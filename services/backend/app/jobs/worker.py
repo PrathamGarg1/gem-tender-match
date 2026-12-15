@@ -89,6 +89,11 @@ class Worker:
         if loop.time() - self._last_maintenance >= MAINTENANCE_INTERVAL_S:
             self._last_maintenance = loop.time()
             self.maintenance()
+            if self.c.notifications is not None:
+                try:
+                    await asyncio.to_thread(self.c.notifications.purge_expired)
+                except Exception:
+                    log.warning("push target purge failed")
         self.queue.reclaim()
         notifications = self.c.notifications
         if notifications is not None:
@@ -116,12 +121,6 @@ class Worker:
             except Exception:
                 log.exception("daily catalog refresh could not start")
         self.queue.purge_finished(utcnow() - timedelta(days=7))
-        notifications = self.c.notifications
-        if notifications is not None:
-            try:
-                notifications.purge_expired()
-            except Exception:
-                log.warning("push target purge failed")
         if self.c.metrics is not None:
             self.c.metrics.emit()
 

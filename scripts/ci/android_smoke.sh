@@ -4,6 +4,19 @@ set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_OS:-} == Linux && ${API_PUBLIC_URL:-} == https://api.example.invalid ]]
 : "${ANDROID_HOME:?}" "${RUNNER_TEMP:?}"
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+# Keep the SDK manager and emulator on the same AVD directory even if the
+# runner sets XDG_CONFIG_HOME. Verify discovery before starting Gradle.
+export ANDROID_USER_HOME="$RUNNER_TEMP/android-user"
+export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+image="system-images;android-35;default;x86_64"
+sdkmanager --install emulator "$image"
+echo no | avdmanager create avd --name tender_ci --package "$image" --device pixel_6 \
+  --path "$ANDROID_AVD_HOME/tender_ci.avd"
+test -s "$ANDROID_AVD_HOME/tender_ci.ini"
+emulator -list-avds | grep -Fx tender_ci
+
 export ANDROID_UPLOAD_KEYSTORE="$RUNNER_TEMP/emulator-only.jks"
 export ANDROID_UPLOAD_KEY_ALIAS="emulator-only"
 ANDROID_UPLOAD_KEYSTORE_PASSWORD="$(openssl rand -hex 25)"
@@ -24,27 +37,26 @@ if [[ ! -w /dev/kvm ]]; then
   sudo chgrp "$(id -gn)" /dev/kvm
   sudo chmod g+rw /dev/kvm
 fi
-image="system-images;android-35;default;x86_64"
-sdkmanager --install emulator "$image"
-echo no | avdmanager create avd --name tender_ci --package "$image" --device pixel_6
 adb start-server
-emulator -avd tender_ci -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect \
+emulator -avd tender_ci -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader \
   -cores 2 -memory 3072 > "$RUNNER_TEMP/emulator.log" 2>&1 &
-trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
-trap 'tail -50 "$RUNNER_TEMP/emulator.log"; adb logcat -b crash -d -t 60 || true' ERR
-timeout 180 adb wait-for-device
-for _ in {1..90}; do
-  if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
+emulator_pid=$!
+trap 'timeout 10 adb emu kill >/dev/null 2>&1 || true' EXIT
+trap 'tail -50 "$RUNNER_TEMP/emulator.log"; timeout 10 adb logcat -b crash -d -t 60 || true' ERR
+deadline=$((SECONDS + 240))
+while (( SECONDS < deadline )); do
+  kill -0 "$emulator_pid"
+  if [[ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then break; fi
   sleep 2
 done
-test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
-adb shell input keyevent 82
-adb install "$apk"
+test "$(timeout 5 adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+timeout 15 adb shell input keyevent 82
+timeout 120 adb install "$apk"
 package=in.onbusiness.gemtendermatch
 wait_for_text() {
   for _ in {1..12}; do
-    if adb shell uiautomator dump /sdcard/layout.xml >/dev/null 2>&1 &&
-      adb exec-out cat /sdcard/layout.xml > "$RUNNER_TEMP/layout.xml" &&
+    if timeout 12 adb shell uiautomator dump /sdcard/layout.xml >/dev/null 2>&1 &&
+      timeout 5 adb exec-out cat /sdcard/layout.xml > "$RUNNER_TEMP/layout.xml" &&
       grep -Fqi "$1" "$RUNNER_TEMP/layout.xml"; then
       echo "Verified Android screen with $1"
       return
@@ -54,9 +66,9 @@ wait_for_text() {
   echo "Missing Android screen with $1"
   return 1
 }
-adb shell am start -W -n "$package/.MainActivity"
+timeout 60 adb shell am start -W -n "$package/.MainActivity"
 wait_for_text "Find GeM tenders"
-adb shell am force-stop "$package"
-adb shell am start -W -a android.intent.action.VIEW -d 'onbusinessgem:///settings' -p "$package"
+timeout 15 adb shell am force-stop "$package"
+timeout 60 adb shell am start -W -a android.intent.action.VIEW -d 'onbusinessgem:///settings' -p "$package"
 wait_for_text "Notifications"
 wait_for_text "Your data"

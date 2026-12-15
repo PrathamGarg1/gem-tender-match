@@ -25,13 +25,27 @@ def settings(tmp_path: Any, **extra: Any) -> Any:
     return admin_settings(tmp_path, **fake_gem_overrides(**values))
 
 
+def start_with_parallel_pages(client: TestClient, state: FakeGemState, expected: int) -> dict[str, Any]:
+    # Delay the first wave until all its requests arrive. Fixed-duration sleeps
+    # can finish too early on a busy runner and mask genuine parallelism.
+    state.hold_list_pages = set(range(2, expected + 2))
+    try:
+        run_id = start(client)["run_id"]
+        deadline = time.monotonic() + 15
+        while state.list_in_flight < expected:
+            assert time.monotonic() < deadline, f"Only {state.max_list_in_flight} concurrent list requests"
+            time.sleep(0.01)
+    finally:
+        state.hold_list_pages.clear()
+    return wait(client, run_id)
+
+
 def test_walk_fetches_pages_concurrently_with_one_session(
     app_factory: Any, gem_state: FakeGemState, tmp_path: Any
 ) -> None:
     seed(gem_state, 200)
-    gem_state.list_delay_s = 0.3  # slow enough that the rate cap is not what limits concurrency
     with TestClient(app_factory(settings=settings(tmp_path))) as client:
-        run = wait(client, start(client)["run_id"])
+        run = start_with_parallel_pages(client, gem_state, 4)
     assert run["status"] == "succeeded"
     assert run["seen"] == 200
     assert run["page"] == 20
@@ -49,9 +63,8 @@ def test_concurrency_never_exceeds_the_setting(
     app_factory: Any, gem_state: FakeGemState, tmp_path: Any
 ) -> None:
     seed(gem_state, 200)
-    gem_state.list_delay_s = 0.2
     with TestClient(app_factory(settings=settings(tmp_path, gem_list_concurrency=3))) as client:
-        run = wait(client, start(client)["run_id"])
+        run = start_with_parallel_pages(client, gem_state, 3)
     assert run["status"] == "succeeded"
     assert gem_state.max_list_in_flight == 3
 

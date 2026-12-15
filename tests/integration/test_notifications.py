@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -18,7 +20,7 @@ from fastapi.testclient import TestClient
 from fixtures_common import fake_gem_overrides
 from support import SNS_APPS, FakeSns, ScriptedModel, admin_settings, admin_token
 
-from app.db.database import utcnow
+from app.db.database import iso, utcnow
 from app.notifications.gateway import PushError, classify
 from app.notifications.service import BODY, TITLE
 
@@ -238,6 +240,90 @@ def test_delete_removes_link_and_unreferenced_endpoint(env: Any) -> None:
         f"/v1/analysis-jobs/{second['job_id']}/notification", headers={"X-Job-Token": second["job_token"]}
     )
     assert sns.endpoints == {} and rows(client, "SELECT * FROM push_targets") == []
+
+
+def test_concurrent_jobs_share_one_device_without_losing_a_registration(env: Any) -> None:
+    class SlowRegistration(FakeSns):
+        def get_endpoint_attributes(self, endpoint_arn: str) -> dict[str, str] | None:
+            time.sleep(0.1)  # both submissions overlap the first SNS round trip
+            return super().get_endpoint_attributes(endpoint_arn)
+
+    client, sns = env(SlowRegistration(), worker=False)
+    jobs = [start_job(client, ip=f"203.0.113.{i}") for i in (1, 2)]
+    start = threading.Barrier(2)
+
+    def submit(job: dict[str, Any]) -> int:
+        start.wait(timeout=5)
+        return int(register(client, job).status_code)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert list(pool.map(submit, jobs)) == [200, 200]
+    assert len(sns.endpoints) == 1
+    assert rows(client, "SELECT COUNT(*), COUNT(DISTINCT target_id) FROM job_push_targets") == [(2, 1)]
+
+
+def test_rejoining_older_job_does_not_expire_newer_notification(env: Any) -> None:
+    client, _ = env(worker=False)
+    older = start_job(client, ip="203.0.113.1")
+    newer = start_job(client, ip="203.0.113.2")
+    now = utcnow()
+    with client.app.state.container.db.write() as conn:
+        conn.execute(
+            "UPDATE analysis_jobs SET expires_at=? WHERE job_id=?",
+            (iso(now + timedelta(hours=1)), older["job_id"]),
+        )
+    assert register(client, newer).status_code == 200
+    assert register(client, older).status_code == 200
+    assert client.app.state.container.notifications.purge_expired(now + timedelta(hours=2)) == 0
+    assert rows(client, "SELECT COUNT(*) FROM job_push_targets") == [(2,)]
+
+
+def test_opt_out_after_scan_prevents_dispatch_even_when_device_is_shared(env: Any) -> None:
+    client, sns = env(worker=False)
+    first = start_job(client, ip="203.0.113.1")
+    second = start_job(client, ip="203.0.113.2")
+    for job in (first, second):
+        assert register(client, job).status_code == 200
+    container = client.app.state.container
+    with container.db.write() as conn:
+        conn.execute("UPDATE analysis_jobs SET status='batch_ready'")
+    service = container.notifications
+    pending = {link["job_id"]: link for link in service.due_links()}
+    assert len(pending) == 2
+    service.unregister(first["job_id"], first["job_token"])
+    for job, expected in ((first, 0), (second, 1)):
+        link = pending[job["job_id"]]
+        assert service._deliver(link) == expected
+    assert len(sns.published) == 1 and second["job_id"] in sns.published[0][1]
+
+
+def test_transient_delete_disables_immediately_then_retries_without_extending_expiry(env: Any) -> None:
+    class FailedDelete(FakeSns):
+        unavailable = True
+
+        def delete_endpoint(self, endpoint_arn: str) -> None:
+            if self.unavailable:
+                raise PushError("sns_throttled", retryable=True)
+            super().delete_endpoint(endpoint_arn)
+
+    gateway = FailedDelete()
+    client, _ = env(gateway, worker=False)
+    service = client.app.state.container.notifications
+    job = start_job(client)
+    assert register(client, job).status_code == 200
+    expiry = rows(client, "SELECT expires_at FROM push_targets")[0][0]
+    service.unregister(job["job_id"], job["job_token"])
+    assert rows(client, "SELECT enabled, expires_at FROM push_targets") == [(0, expiry)]
+    assert rows(client, "SELECT * FROM job_push_targets") == [] and service.due_links() == []
+    gateway.unavailable = False
+    assert service.purge_expired() == 1
+    assert gateway.endpoints == {}
+
+    gateway.unavailable = True
+    assert register(client, job).status_code == 200
+    service.unregister(job["job_id"], job["job_token"])
+    assert service.purge_expired(utcnow() + timedelta(hours=25)) == 1
+    assert rows(client, "SELECT * FROM push_targets") == []
 
 
 def test_expiry_within_24_hours_and_job_expiry_remove_push_state(env: Any) -> None:
