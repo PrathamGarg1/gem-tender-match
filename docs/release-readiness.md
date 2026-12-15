@@ -14,6 +14,10 @@ The [seller web app](https://api.mobile.onbusiness.in/), [catalog dashboard](htt
 
 Repeat the [deployment checks](#before-the-next-rollout) for future releases. The screenshots below use fixtures.
 
+### Follow-up on six partial document reads
+
+The initial model run recorded six incomplete OCR results. A local replay of the six affected files found five empty final sheets, including three with only pagination and thin borders. The revised reader retained all previously extracted lines in those five files. In one 17-page camera scan it recovered 64 lines from seven additional pages. Eight pages still yielded no reliable text. The reader kept that document partial. The replay used local OCR without repeating model calls. See [how partial scans are handled](architecture.md#handling-partial-scans).
+
 ## Preview on a phone
 
 These captures come from the local browser tests. They use fictional bids, a simulated model and an isolated catalog. The scores illustrate the layout. They do not measure real model performance.

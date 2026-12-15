@@ -33,6 +33,38 @@ class ExtractionError(ValueError):
         self.code = code
 
 
+def _empty_end_page(page: Any, text: str, total: int) -> bool:
+    """Recognize a trailing blank sheet or the end of a paginated GeM table.
+
+    Sparse text alone is never enough. A photo, annotation, form, link or other
+    painted content may be the only place a buyer supplied an important term.
+    """
+    footer = bool(text.strip())
+    if footer and re.fullmatch(rf"{total}\s*/\s*{total}", text.strip()) is None:
+        return False
+    if page.rotation or page.first_annot or page.first_widget or page.get_links():
+        return False
+    # The last table border can spill onto the next page as thin filled strips.
+    # Require the page number at the bottom and no other visible marks.
+    height = page.rect.height
+    seen_footer = False
+    for kind, (left, top, right, bottom) in page.get_bboxlog():
+        if kind == "fill-text" and left == right and top == bottom:
+            continue  # Whitespace with an empty paint box.
+        if footer and kind == "fill-text" and top > height * 0.9:
+            seen_footer = True
+            continue
+        if (
+            footer
+            and kind == "fill-path"
+            and bottom < height * 0.12
+            and min(right - left, bottom - top) <= 1.5
+        ):
+            continue
+        return False
+    return seen_footer == footer
+
+
 def extract_pdf(data: bytes, *, max_pages: int, min_text_chars: int) -> ExtractedFile:
     import pymupdf as fitz
 
@@ -50,6 +82,14 @@ def extract_pdf(data: bytes, *, max_pages: int, min_text_chars: int) -> Extracte
             page = doc.load_page(index)
             text = page.get_text("text", sort=True)
             if useful_chars(text) < min_text_chars:
+                # Never exempt a whole file, an interior page or a mixed scan.
+                if (
+                    index > 0
+                    and index == doc.page_count - 1
+                    and result.native_units == index
+                    and _empty_end_page(page, text, doc.page_count)
+                ):
+                    continue
                 result.textless_pages.append(index + 1)
                 continue
             result.native_units += 1

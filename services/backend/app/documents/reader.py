@@ -85,9 +85,13 @@ def file_id_for(bid_number: str, revision: str, url: str) -> str:
     return hashlib.sha256(f"{bid_number}|{revision}|{url}".encode()).hexdigest()[:20]
 
 
-def text_key(bid_number: str, revision: str, file_id: str) -> str:
+_PARTIAL_OCR_SUFFIX = ".ocr-v2.jsonl.gz"
+
+
+def text_key(bid_number: str, revision: str, file_id: str, *, partial_ocr: bool = False) -> str:
     safe_bid = re.sub(r"[^A-Za-z0-9_-]", "_", bid_number)
-    return f"extracted-text/{safe_bid}/{revision}/{file_id}.jsonl.gz"
+    suffix = _PARTIAL_OCR_SUFFIX if partial_ocr else ".jsonl.gz"
+    return f"extracted-text/{safe_bid}/{revision}/{file_id}{suffix}"
 
 
 def tables_key(text_object_key: str) -> str:
@@ -246,6 +250,7 @@ class TenderReader:
             for page_result in results:
                 if page_result.readable:
                     extracted.ocr_units += 1
+                    extracted.has_partial_ocr |= page_result.partial
                     by_page[page_result.page] = [
                         SourceLine(
                             text=line.text, page=page_result.page, ocr=True, ocr_confidence=line.confidence
@@ -292,7 +297,7 @@ class TenderReader:
     ) -> None:
         key = None
         if doc.lines:
-            key = text_key(bid, revision, doc.file_id)
+            key = text_key(bid, revision, doc.file_id, partial_ocr=doc.ocr_incomplete)
             self.c.objects.put_bytes(key, encode_jsonl_gz(doc.records()), "application/gzip")
         if doc.table_rows and key:
             self.c.objects.put_bytes(tables_key(key), encode_jsonl_gz(doc.table_rows), "application/gzip")
@@ -581,6 +586,11 @@ class TenderReader:
             return None, None
         if self._fresh(row):
             return await asyncio.to_thread(self._from_cache, row, role), None
+        # A 304 confirms the original bytes, not the quality of our prior OCR.
+        # Re-read stale, old-format partial documents only on the next requested
+        # analysis. A complete file or an updated partial can still use validators.
+        if row["ocr_incomplete"] and not (row["s3_text_key"] or "").endswith(_PARTIAL_OCR_SUFFIX):
+            return None, None
         headers = self._conditional_headers(row)
         if not headers:
             return None, None

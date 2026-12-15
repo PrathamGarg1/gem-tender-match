@@ -31,10 +31,11 @@ class ExtractedFile:
     error_code: str | None = None
     # Structured BoQ-like rows from spreadsheets: header -> value per row.
     table_rows: list[dict[str, Any]] = field(default_factory=list)
+    has_partial_ocr: bool = False
 
     @property
     def ocr_incomplete(self) -> bool:
-        return self.ocr_failed_units > 0
+        return self.ocr_failed_units > 0 or self.has_partial_ocr
 
 
 @dataclass

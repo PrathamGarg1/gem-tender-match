@@ -209,6 +209,22 @@ def test_strong_match_requires_threshold_and_no_blockers() -> None:
     assert [e.bid_number for e in out] == ["B2", "B3", "B1"]
 
 
+def test_recovered_photo_evidence_does_not_authorize_a_strong_match() -> None:
+    prefs = SellerPreferences(capabilities="RO plants", max_emd_inr=100000)
+    for state in ("READY", "OCR_INCOMPLETE"):
+        item = candidate("B1", state=state)
+        checks = check_eligibility(item, prefs)
+        result = validate_ranking(
+            {"recommendations": [entry("B1", fit_score=99, strong_match=True)]},
+            {"B1": item},
+            {"B1": candidate_summary(item, checks)},
+            {"B1": checks},
+            prefs,
+            70,
+        )
+        assert len(result) == 1 and result[0].strong_match == (state == "READY")
+
+
 def test_malformed_ranking_shapes() -> None:
     assert _validate({}) == []
     assert _validate({"best_three": "B1"}) == []

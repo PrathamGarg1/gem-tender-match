@@ -294,6 +294,75 @@ async def test_scanned_pages_are_ocred_and_unreadable_flagged(
     assert not list(container.settings.temp_dir.glob("ocr-*"))
 
 
+async def test_photo_fragments_remain_partial_on_cache_hit(
+    container: Any, gem_state: FakeGemState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.documents.ocr import OcrLine, PageOcr
+
+    photo = PdfPage(scanned_lines=["Office chair installation and delivery conditions"])
+    add(gem_state, "/showbidDocument/9000001", main_pdf([], [photo]))
+
+    async def recover(_data: bytes, pages: list[int]) -> list[PageOcr]:
+        assert pages == [3]
+        return [PageOcr(3, [OcrLine("Delivery within 30 days", 84)], readable=True, partial=True)]
+
+    monkeypatch.setattr(container.reader, "_ocr", recover)
+    ref = TenderRef(BID, "9000001", None)
+    original = await container.reader.read(ref, REV, Stages())
+    gem_state.request_log.clear()
+    cached = await container.reader.read(ref, REV, Stages())
+    assert not gem_state.request_log and cached.used_cache
+    for bundle in (original, cached):
+        assert bundle.ocr_incomplete and bundle.main.status == "ocr_incomplete"
+        assert bundle.main.ocr_incomplete
+        lines = [line for line in bundle.main.lines if line.ocr]
+        assert [(line.page, line.text, line.ocr_confidence) for line in lines] == [
+            (3, "Delivery within 30 days", 84)
+        ]
+
+
+async def test_old_partial_is_reparsed_once_after_expiry_even_with_an_unchanged_etag(
+    container: Any, gem_state: FakeGemState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.documents.ocr import OcrLine, PageOcr
+
+    ref = TenderRef(BID, "9000001", None)
+    path = "/showbidDocument/9000001"
+    add(gem_state, path, main_pdf([], [PdfPage(scanned_lines=["Buyer terms"])]), headers={"ETag": '"m1"'})
+    calls = 0
+
+    async def retry(_data: bytes, pages: list[int]) -> list[PageOcr]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return [PageOcr(3, error_code="ocr_unreadable")]
+        return [PageOcr(3, [OcrLine("On-site installation included", 89)], readable=True, partial=True)]
+
+    monkeypatch.setattr(container.reader, "_ocr", retry)
+    initial = await container.reader.read(ref, REV, Stages())
+    file_id = initial.main.file_id
+    # Simulate an entry created before the improved OCR. Its original text must
+    # remain usable for the existing TTL without triggering another download.
+    old_key = text_key(BID, REV, file_id)
+    raw = container.objects.get_bytes(text_key(BID, REV, file_id, partial_ocr=True))
+    assert raw is not None
+    container.objects.put_bytes(old_key, raw, "application/gzip")
+    with container.db.write() as conn:
+        conn.execute("UPDATE tender_files SET s3_text_key = ? WHERE file_id = ?", (old_key, file_id))
+    gem_state.request_log.clear()
+    fresh = await container.reader.read(ref, REV, Stages())
+    assert fresh.used_cache and fresh.ocr_incomplete and not gem_state.request_log and calls == 1
+
+    for expected in ([("GET", path)], [("GET", path), ("304", path)]):
+        with container.db.write() as conn:
+            conn.execute("UPDATE tender_files SET checked_at = '2020-01-01T00:00:00Z'")
+        gem_state.request_log.clear()
+        result = await container.reader.read(ref, REV, Stages())
+        assert gem_state.request_log == expected
+        assert calls == 2 and result.ocr_incomplete
+        assert result.main.lines[-1].text == "On-site installation included"
+
+
 async def test_stale_cache_is_revalidated_with_conditional_request(
     container: Any, gem_state: FakeGemState
 ) -> None:
