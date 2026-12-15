@@ -10,7 +10,7 @@ The public policy is served by `services/backend/app/api/routes/public.py` at `/
 | Jobs | Up to five records with a private token, query, answer snapshot and expiry. Expired, evicted or deleted jobs lose their local access keys |
 | Matches | In-memory cache for the current app session, cleared at deletion. On resume a status check removes revised and closed bids |
 | Notification registration | Job references, platform and registration time. The phone does not persist a copy of the native notification token in this store |
-| Browser preview | The same screens with in-memory storage. Reloading loses the preview state. No browser push |
+| Seller web app | Session data stays in tab memory. Reloading clears the history, profile and analysis keys. Browser push is disabled |
 
 ## Server behaviour
 

@@ -120,6 +120,7 @@ embedding model directory is missing, or the fake-GeM switch is on.
 
 | Variable | Default | Notes |
 |---|---|---|
+| `ADMIN_PUBLIC_OVERVIEW` | `false` in application defaults, `true` in the EC2 renderer | Enables the read-only dashboard summary at `/admin/overview.json`. Run history and administrative commands still require Cognito. |
 | `COGNITO_REGION` | `ap-south-1` | |
 | `COGNITO_USER_POOL_ID`, `COGNITO_APP_CLIENT_ID` | unset | Access tokens must come from this pool and client and carry the `admins` group |
 | `COGNITO_DOMAIN` | unset | Hosted sign-in domain, served to the dashboard in `/admin/config.json` |

@@ -35,6 +35,13 @@ The app, browser and dashboard use a layered document mark. Regenerate the PNGs 
 
 - Android `applicationId` and iOS `bundleIdentifier`: `in.onbusiness.gemtendermatch` (override with `ANDROID_APPLICATION_ID` / `IOS_BUNDLE_IDENTIFIER`).
 - Version `APP_VERSION` (semantic), Android `ANDROID_VERSION_CODE`, iOS `IOS_BUILD_NUMBER`. EAS uses `appVersionSource: local`, so these values are authoritative. Increase the build numbers for every upload.
+- Android 1.1.0 used version code `2026121502`. Check the latest version in Play before assigning another code. Promote an existing bundle across tracks without rebuilding it.
+
+## Closed testing on Google Play
+
+Use a dedicated tester group that people can join themselves. Restrict membership visibility and posting to owners. Configure its address in the closed track. Share the enrollment link once Play makes the release available to testers.
+
+Testers must join the group and opt in through Google Play with the same Google account. Installing an APK directly does not establish enrollment. This account requires at least 12 testers to stay opted in continuously for 14 days before applying for production access. Check the enrolled count on the app dashboard and record actual feedback and changes made in response. See [Google Play testing requirements](https://support.google.com/googleplay/android-developer/answer/14151465) and [tester setup](https://support.google.com/googleplay/android-developer/answer/9845334).
 
 ## Exact signing commands
 
@@ -42,8 +49,8 @@ The app, browser and dashboard use a layered document mark. Regenerate the PNGs 
 cd apps/mobile
 eas credentials --platform android    # create or upload the upload keystore
 eas credentials --platform ios        # distribution certificate + provisioning profile with Push Notifications
-APP_VERSION=1.0.0 ANDROID_VERSION_CODE=1 eas build --profile production --platform android
-APP_VERSION=1.0.0 IOS_BUILD_NUMBER=1 eas build --profile production --platform ios
+APP_VERSION="${NEXT_APP_VERSION:?}" ANDROID_VERSION_CODE="${NEXT_ANDROID_VERSION_CODE:?}" eas build --profile production --platform android
+APP_VERSION="${NEXT_APP_VERSION:?}" IOS_BUILD_NUMBER="${NEXT_IOS_BUILD_NUMBER:?}" eas build --profile production --platform ios
 eas submit --profile production --platform android    # Play internal track, draft
 eas submit --profile production --platform ios        # App Store Connect / TestFlight
 ```

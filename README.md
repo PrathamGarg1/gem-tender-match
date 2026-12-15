@@ -1,6 +1,10 @@
 # OnBusiness Tenders
 
-Search the open GeM catalog by keyword and meaning. Browse up to 50 results, fill in a business profile while documents are read and compare up to five evidence-backed matches. Production checks 10 bids at a time and can expand to 30. The local demo checks all 50 together. The mobile app and admin dashboard share the API contract. The deployed dashboard requires Cognito authentication in this release candidate.
+[Open the seller app](https://api.mobile.onbusiness.in/) · [Download the Android APK](https://api.mobile.onbusiness.in/downloads/onbusiness-tenders.apk) · [Check the live catalog](https://api.mobile.onbusiness.in/admin/)
+
+Search the open GeM catalog by keyword and meaning. Browsing returns up to 50 open tenders and does not trigger document analysis. Choose **Find my best matches** to check bid documents while you fill in an optional business profile. Production checks ten bids at a time, up to thirty, and returns up to five matches with supporting evidence. The local demo checks all fifty together.
+
+The seller app and dashboard share the same catalog and API. Everyone can view catalog status and preview a search. Run history and publishing controls require administrator sign-in.
 
 See [release readiness](docs/release-readiness.md) for tested versions, live checks and release blockers. The [architecture guide](docs/architecture.md) explains what is sent to AI and where the data lives.
 
@@ -10,8 +14,8 @@ Not affiliated with GeM or the Government of India.
 
 | Path | Contents |
 |---|---|
-| `apps/mobile` | Expo React Native app (Android and iOS) |
-| `apps/admin` | Cognito-protected React/Vite admin dashboard |
+| `apps/mobile` | Expo React Native seller app for Android, iOS and web |
+| `apps/admin` | React dashboard with public search and protected operations |
 | `services/backend` | FastAPI API plus durable worker (Python 3.12) |
 | `packages/api-client` | TypeScript client generated from the backend OpenAPI document |
 | `packages/shared-types` | Mobile/admin-safe types and helpers |

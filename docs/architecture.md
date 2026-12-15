@@ -2,7 +2,7 @@
 
 **The seller controls when document analysis starts.** Opening the app or typing “RO plant” searches a local catalog. Tapping **Find my best matches** starts document checks. The seller can fill in preferences while the worker reads the bids. After confirmation the app shows up to five recommendations with reasons, limits and links to the original evidence.
 
-This describes the release candidate in this checkout. For observations from the deployed service see [release readiness](release-readiness.md).
+For test results and deployment checks see [release readiness](release-readiness.md).
 
 ## One request from start to finish
 
@@ -30,14 +30,16 @@ This describes the release candidate in this checkout. For observations from the
 | Location | Contents |
 | --- | --- |
 | Phone secure storage | Up to eight recent searches, preferences, up to five job records, job-specific answers, expiry, access keys and push registration references |
-| Phone memory | Completed personalized matches during this app session. The local web preview keeps all seller data in tab memory |
+| Phone or browser memory | The phone keeps completed matches in memory during a session. The web app keeps the profile, history and analysis keys in the current tab until reload |
 | EC2 data volume in Mumbai | SQLite WAL for listing metadata, FTS5, embedding rows, tender files and revisions, structured reads, cited facts, work leases, job candidate order, token digests, usage and retention data |
 | Private S3 bucket in Mumbai | Compressed extracted text and tables, versioned search index artifacts and SQLite backup replicas. Downloaded PDFs are temporary inputs |
 | API memory | Loaded search matrix, rate counters, in-flight answer data and a bounded cache of ranking results. The database contains no seller profile table |
-| AWS services | Cognito protects deployed admin access. SNS manages optional delivery endpoints. Bedrock processes selected evidence and ranking inputs in us-east-1 |
+| AWS services | Cognito protects administrative operations. SNS can manage delivery endpoints when notifications are configured. Bedrock processes selected evidence and ranking inputs in us-east-1 |
 
 ## Deployment boundaries
 
-The Expo seller app and React admin dashboard share the generated API contract and design tokens. A single Uvicorn process runs the FastAPI API and job worker. SQLite write transactions and the in-memory search index assume a single serving process. Use the existing one-instance architecture until there is a design for shared locks and index updates across processes. The dashboard requires a Cognito access token with the admins group in deployed environments. Local fixtures deliberately use a loopback owner identity.
+The Expo seller app and React dashboard share the generated API contract and design tokens. A single Uvicorn process runs FastAPI and the job worker. SQLite writes and the in-memory search index assume one serving process. Adding instances would require shared locks and coordinated index updates.
+
+The public dashboard shows the catalog count, version, freshness and a search preview. Its public response omits run history and active job details. Publishing, rebuilding, cancellation and viewing run history require a Cognito access token with the `admins` group. Local fixtures use a loopback owner identity.
 
 See [operations](operations.md) for backup and recovery, [privacy](privacy.md) for retention, and [local development](local-development.md) for reproducible tests.

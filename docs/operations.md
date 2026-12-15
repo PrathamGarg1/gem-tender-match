@@ -1,7 +1,7 @@
 # Operations
 
 Runbook for the deployed service. Commands assume `ENV_NAME` is set (`prod` or `dev`) and
-AWS credentials for account 439446323592; see `docs/aws-deployment.md`.
+an active AWS session in the deployment account. See [AWS deployment](aws-deployment.md).
 
 ## What runs where
 
@@ -12,10 +12,20 @@ host:
 | Unit                                | Purpose                                                                     |
 | ----------------------------------- | --------------------------------------------------------------------------- |
 | `onbusiness-gem.service`            | Renders `/etc/onbusiness-gem/app.env`, pulls the SSM image tag, runs the container |
+| `onbusiness-apk.service`            | Serves the signed Android downloads from `/var/www/onbusiness-downloads` on the separate download target |
 | `litestream.service`                | Continuous SQLite replication to `s3://<bucket>/sqlite-backups/`, 10 s sync  |
 | `onbusiness-backup-verify.timer`    | Restore test at 02:30 and 14:30 IST; the only timer on the host            |
 
 The in-process worker checks for the daily production refresh every minute. There is no additional host timer or separate AWS scheduler for the catalog. An operator can trigger a manual refresh or rebuild from the dashboard.
+
+## Android download recovery
+
+The current host has a separate download service and a load balancer route for `/downloads/*`. A fresh CDK deployment does not install these existing resources. Preserve both signed files and the service unit when replacing the host. The SQLite replica covers application data only.
+
+1. Restore the two signed APKs under `/var/www/onbusiness-downloads` as regular files with read-only access for the service account. Verify the signing certificates and full file digests against the release records.
+2. Restore [the download server](../scripts/deploy/serve_android.py) and the `onbusiness-apk.service` unit. Run it as an unprivileged user, with `ONBUSINESS_APK_BIND` set to the replacement host's private address. The script defaults to loopback for local tests.
+3. Check that the download target group allows traffic from the load balancer on port 8088, uses `/healthz` and points to the replacement host. Keep this target private.
+4. Run [the web and Android smoke test](store-submission.md#web-and-android-direct), download both complete packages over HTTPS and verify their digests. A healthy API alone cannot verify the installer.
 
 ## Alarms
 
@@ -41,8 +51,8 @@ search text, preferences, job tokens or request bodies.
 
 The production default is 05:00 IST, configurable with `CATALOG_DAILY_REFRESH_HOUR_IST`. A late start catches up for the current day. A manual refresh after the scheduled hour counts toward that day. The daily idempotency key prevents repeated runs after restarts. A failed or cancelled daily run needs operator review and a manual retry or resume.
 
-1. Sign in to `/admin/` through Cognito and check the last successful refresh and open count.
-2. If needed, select **Refresh GeM and update index**. The refresh stages listing pages and embeds changed inputs. It does not read tender PDFs or call Bedrock.
+1. Open `/admin/` and check the last successful refresh and open count. The public view does not display run history.
+2. For a manual refresh, sign in through Cognito and select **Refresh GeM and update index**. This stages listing pages and embeds changed inputs. It does not read tender PDFs or call Bedrock.
 3. Look for a successful run and verify the index version and a known open bid. On failure, inspect **Run history**. The old catalog stays available while the new version is staged.
 
 ## Full rebuild and recovery

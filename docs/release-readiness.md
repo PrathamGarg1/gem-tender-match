@@ -1,6 +1,18 @@
 # Release readiness
 
-Review date 15 December 2026. **Release candidate. Production acceptance is pending.**
+## Deployment verified on 15 December 2026
+
+The [seller web app](https://api.mobile.onbusiness.in/), [catalog dashboard](https://api.mobile.onbusiness.in/admin/) and [signed Android APK](https://api.mobile.onbusiness.in/downloads/onbusiness-tenders.apk) are live on AWS. The deployed backend is `8ea7525`. Android 1.1.0 (2026121502) was built from `5e64864`. The subsequent patch changed only backend parsing and tests. Google Play accepted the bundle for internal testing. Public Play availability, Apple distribution and phone push delivery each require separate verification.
+
+| Area | Evidence from the release |
+| --- | --- |
+| Public service | HTTPS, readiness, search, public pages, signed downloads, Android app links and the hosted sign-in callback checks passed. The public dashboard opens without login. Anonymous access to the administrator identity endpoint was denied. Interactive administrator sign-in with MFA remains unverified. |
+| Catalog | Version 4 included 46,369 listed bids. Each had a unique keyword entry and a corresponding embedding. Open counts exclude expired bids. The restored replica passed integrity checks with all three migrations. |
+| Live sync | Seller and dashboard returned the same 50 bids in the same order for each of three queries across desktop, tablet and mobile layouts. At 13:00 IST the open count dropped by 363. Both pages replenished the list automatically, with the same first 20 bids and unchanged catalog version. The Android app also removed expired bids without manual refresh. |
+| Signed Android | An in-place APK update preserved recent searches on a Pixel emulator. Cold-start profile recovery, local deletion, website verification and recovery from a link without its private job key passed. A physical phone and a Play-installed copy still need testing. |
+| Live model | A separate exercise used 50 civilian bids and 65 linked attachments. Six bids had incomplete OCR and 19 inputs exceeded the text budget. A live AWS request exercised retry protection, polling, events, document reading and ranking. Check the latest GeM notice before bidding. |
+
+Repeat the [deployment checks](#before-the-next-rollout) for future releases. The screenshots below use fixtures.
 
 ## Preview on a phone
 
@@ -19,7 +31,7 @@ These captures come from the local browser tests. They use fictional bids, a sim
 
 - The backend suite exercises real local HTTP, a fake GeM service, model fixtures, document reads, text and OCR, search, authorization, job recovery, SQLite migrations, backups and restore. Coverage was 93% in the local full run. Use the CI run matching the branch commit for current counts.
 - The TypeScript workspace checks include the shared API contract, design tokens, admin, seller app and both CDK stacks. Production and development templates synthesized offline.
-- Ten Chromium journeys cover seller search, shortlist, evidence, privacy, sign-in, admin publishing, pagination, small screens and both themes. One publishes in a second tab while the seller keeps a search open. Another advances past a closing time offline and checks that reconnecting refills the list. Both check that automatic updates leave document analysis off. The test login and AI responses are simulated.
+- Eleven Chromium journeys cover seller search, shortlist, evidence, privacy, sign-in, admin publishing, pagination, small screens and both themes. One publishes in a second tab while the seller keeps a search open. Another advances past a closing time offline and checks that reconnecting refills the list. Both check that automatic updates leave document analysis off. The test login and AI responses are simulated.
 - The seller feed and dashboard reported 54 unique demo tenders on the same catalog version. A local synthetic 60,000-listing benchmark with 100 searches measured 29.2 ms median and 32.3 ms p95 using the pinned BGE embedder. These figures exclude mobile network time.
 - Expo Doctor passed 20 checks. Android and iOS JavaScript exports and generated project settings were checked. This does not establish signed installation, device notification delivery or associated-link routing.
 - Local production dependency audits reported no known findings in the checked versions.
@@ -38,7 +50,7 @@ The [branch checks](https://github.com/PrathamGarg1/gem-tender-match/actions?que
 - The image jobs build on amd64 and the production arm64 architecture. Each container runs without external networking and checks API startup, readiness before a catalog exists, worker status, admin assets, OCR languages and an actual local query embedding.
 - Pushes also build Android and iOS for virtual phones with an offline API address. Android uses a temporary signing key, verifies both APK and AAB signatures, then opens home and a settings deep link. The iOS simulator checks the rendered search screen. Neither job uses production credentials or uploads binaries. The store signing, real API and push checks below remain separate.
 
-## Before release
+## Before the next rollout
 
 1. Verify a designated Cognito administrator, MFA, callback, logout and API access enforcement in the target environment. Verify Android signing fingerprints, the Apple team identifier and SNS configuration. Check Bedrock input logging and retention.
 2. Verify a fresh backup by restoring to a separate database. Rehearse migrations and rollback. Apply the named IAM and load balancer settings before rolling out the compatible backend image. Preserve the existing search index.

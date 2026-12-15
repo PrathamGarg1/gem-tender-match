@@ -66,33 +66,56 @@ emulator -avd tender_ci -no-window -no-audio -no-snapshot -no-boot-anim -gpu swi
   -cores 2 -memory 3072 > "$RUNNER_TEMP/emulator.log" 2>&1 &
 emulator_pid=$!
 trap 'timeout 10 adb emu kill >/dev/null 2>&1 || true' EXIT
-trap 'tail -50 "$RUNNER_TEMP/emulator.log"; timeout 10 adb logcat -b crash -d -t 60 || true' ERR
+report_emulator() {
+  # A boot or focus failure should be distinguishable from an app crash.
+  # Keep the full view hierarchy and emulator configuration out of public logs.
+  timeout 5 adb shell am get-started-user-state 0 || true
+  timeout 8 adb shell dumpsys window | grep -E 'mCurrentFocus=|mFocusedApp=' || true
+  timeout 10 adb logcat -b crash -d -t 60 || true
+}
+trap report_emulator ERR
+android_ready() {
+  [[ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] &&
+    [[ "$(timeout 5 adb shell am get-started-user-state 0 2>/dev/null | tr -d '\r')" == RUNNING_UNLOCKED ]]
+}
 deadline=$((SECONDS + 240))
 while (( SECONDS < deadline )); do
   kill -0 "$emulator_pid"
-  if [[ "$(timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then break; fi
+  if android_ready; then break; fi
   sleep 2
 done
-test "$(timeout 5 adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+android_ready
+timeout 15 adb shell input keyevent KEYCODE_WAKEUP
 timeout 15 adb shell input keyevent 82
-timeout 120 adb install "$apk"
-package=in.onbusiness.gemtendermatch
-wait_for_text() {
-  for _ in {1..12}; do
-    if timeout 12 adb shell uiautomator dump /sdcard/layout.xml >/dev/null 2>&1 &&
-      timeout 5 adb exec-out cat /sdcard/layout.xml > "$RUNNER_TEMP/layout.xml" &&
-      grep -Fqi "$1" "$RUNNER_TEMP/layout.xml"; then
-      echo "Verified Android screen with $1"
+wait_for_screen() {
+  local app="$1" expected="$2" until_time=$((SECONDS + 90))
+  local xml="$RUNNER_TEMP/layout.xml"
+  while (( SECONDS < until_time )); do
+    kill -0 "$emulator_pid"
+    # Stream each dump directly. A failed dump must never reuse a previous screen.
+    if timeout 15 adb exec-out uiautomator dump /dev/tty > "$xml" &&
+      grep -Fq '</hierarchy>' "$xml" &&
+      grep -Fq "package=\"$app\"" "$xml" &&
+      { [[ -z "$expected" ]] || grep -Fqi "$expected" "$xml"; }; then
+      echo "Verified Android screen for $app ${expected:+with $expected}"
       return
     fi
     sleep 2
   done
-  echo "Missing Android screen with $1"
+  echo "Missing Android screen for $app ${expected:+with $expected}"
   return 1
 }
+# A fresh AVD can report boot complete while its launcher is still coming up.
+launcher="$(timeout 10 adb shell cmd package resolve-activity --brief \
+  -a android.intent.action.MAIN -c android.intent.category.HOME | tr -d '\r' | tail -1)"
+[[ "$launcher" == */* ]]
+timeout 30 adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME
+wait_for_screen "${launcher%%/*}" ""
+timeout 120 adb install "$apk"
+package=in.onbusiness.gemtendermatch
 timeout 60 adb shell am start -W -n "$package/.MainActivity"
-wait_for_text "Find GeM tenders"
+wait_for_screen "$package" "Find GeM tenders"
 timeout 15 adb shell am force-stop "$package"
 timeout 60 adb shell am start -W -a android.intent.action.VIEW -d 'onbusinessgem:///settings' -p "$package"
-wait_for_text "Notifications"
-wait_for_text "Your data"
+wait_for_screen "$package" "Notifications"
+wait_for_screen "$package" "Your data"
