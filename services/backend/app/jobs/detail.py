@@ -57,23 +57,29 @@ def read_result(read: sqlite3.Row) -> dict[str, Any]:
     return previous
 
 
+def _checked_rule(rule: dict[str, Any]) -> dict[str, Any]:
+    """Discard old values that cannot be supported by the stored excerpts."""
+    if rule["status"] != "found":
+        return rule
+    value = str(rule.get("value") or "")
+    if rule["key"] == "delivery_days":
+        days, _ = parse_delivery_days(value)
+        if days is not None and days == rule.get("normalized"):
+            return rule
+    elif rule["key"] in {"mse_relaxation_experience", "startup_relaxation_experience"}:
+        # Older reads can end before "Turnover". Do not infer a wider waiver
+        # without the last source line, or use a truncated experience waiver.
+        if not re.match(r"\s*and\b", value, re.IGNORECASE):
+            return rule
+    else:
+        return rule
+    return {**rule, "value": None, "normalized": None, "unit": None, "status": "absent", "evidence_ids": []}
+
+
 def with_listing_checks(result: dict[str, Any], end_at: str | None) -> dict[str, Any]:
-    """Reconcile item quantities and dates for fresh and cached documents."""
-    # Older reads could treat an unrelated number following a delivery advisory as days.
-    for rule in result.get("rules", []):
-        if rule["key"] == "delivery_days" and rule["status"] == "found":
-            days, _ = parse_delivery_days(str(rule.get("value") or ""))
-            if days is None or days != rule.get("normalized"):
-                absent = {
-                    **rule,
-                    "value": None,
-                    "normalized": None,
-                    "unit": None,
-                    "status": "absent",
-                    "evidence_ids": [],
-                }
-                result = {**result, "rules": [absent if r is rule else r for r in result["rules"]]}
-            break
+    """Reconcile rule values, item quantities and dates for fresh and cached documents."""
+    if result.get("rules"):
+        result = {**result, "rules": [_checked_rule(rule) for rule in result["rules"]]}
     result = separate_breakdowns(result)
     if not end_at or not result:
         return result

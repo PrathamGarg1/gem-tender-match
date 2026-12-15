@@ -140,7 +140,9 @@ _EMD_SECTION = _p(r"\bEMD\s+Detail\b")
 _EPBG_SECTION = _p(r"\bePBG\s+Detail\b")
 _SECTION_START = _p(r"\b(?:EMD|ePBG|Bid)\s+Details?\b")
 _REQUIRED = _p(r"(?:^|/|\s)Required\b(?!\s+from)")
-_NOT_AND_TURNOVER = r"(?!\s*and\s+Turnover)"
+# An unfinished "and" may join the turnover condition on another line.
+# It is never an experience-only label.
+_NOT_AND_TURNOVER = r"(?!\s+and\b)"
 
 RULES: list[Rule] = [
     Rule("emd_required", "EMD required", _REQUIRED, parse_yes_no, section=_EMD_SECTION),
@@ -282,6 +284,10 @@ _RELAXATION_CONTINUATION = _p(
     r"^(?:Relaxation\s+for\s+(?:Turnover|Years\s+Of\s+Experience(?:\s+and\s+Turnover)?)"
     r"|Experience(?:\s+and\s+Turnover)?|and\s+Turnover)$"
 )
+_RELAXATION_BEFORE_TURNOVER = _p(
+    r"\b((?:MSE|Startup)\s+Relaxation\s+for\s+Years\s+of\s+Experience\s+and)"
+    r"\s+(Yes\b.*|No\b.*|हाँ.*|नहीं.*)$"
+)
 _TURNOVER_CELL = r"(?:₹\s*)?\d[\d,]*(?:\.\d+)?\s*(?:lakhs?|lacs?|crores?|cr\.?)(?:\s*\(s\))?"
 _BIDDER_ROW = _p(r"\bMinimum\s+Average\s+Annual\s+(" + _TURNOVER_CELL + r")\s*$")
 _BIDDER_CONTINUATION = _p(r"^Turnover\s+of\s+the\s+bidder\b")
@@ -351,6 +357,24 @@ def _match_at(rule: Rule, lines: list[EvidenceLine], i: int) -> Match | None:
         if match:
             return match
     if rule.parser is parse_relaxation and i + 1 < len(lines):
+        # In a narrow table the group can occupy its own line and the answer
+        # cell can fall between "Experience and" and the final word "Turnover".
+        for end in range(i + 1, min(i + 3, len(lines))):
+            if lines[end].page != lines[i].page:
+                break
+            if lines[end].text.strip().casefold() != "turnover":
+                continue
+            prefix = " ".join(line.text for line in lines[i:end])
+            split = _RELAXATION_BEFORE_TURNOVER.search(prefix)
+            if not split or split.start() >= len(text):
+                continue
+            if end == i + 2 and split.start(2) < len(text):
+                continue  # Never skip a row between the answer and the last label word.
+            if rule.pattern.fullmatch(f"{split[1]} Turnover") and not _ANY_LABEL.search(split[2]):
+                normalized, unit = parse_relaxation(split[2])
+                if normalized is not None:
+                    refs = [line.evidence_id for line in lines[i : end + 1]]
+                    return Match(split[2][:500], normalized, unit, refs)
         row = _RELAXATION_ROW.search(text)
         continuation = lines[i + 1].text.strip()
         if row and _RELAXATION_CONTINUATION.fullmatch(continuation) and lines[i].page == lines[i + 1].page:

@@ -235,6 +235,78 @@ def test_wrapped_relaxation_keeps_right_cell_and_both_source_lines(value: str, n
     assert fields["startup_relaxation_experience"]["status"] == "absent"
 
 
+@pytest.mark.parametrize(("group", "key"), [("MSE", "mse"), ("Startup", "startup")])
+@pytest.mark.parametrize(
+    ("answer", "expected"), [("Yes | Complete", "complete"), ("Yes | Partial", "partial"), ("No", "none")]
+)
+def test_relaxation_answer_before_final_turnover_line(
+    group: str, key: str, answer: str, expected: str
+) -> None:
+    for prefix in (
+        [f"छूट / {group}", "Relaxation for Years Of Experience and"],
+        [f"{group} Relaxation for Years Of Experience and"],
+    ):
+        lines = [*prefix[:-1], f"{prefix[-1]} {answer}", "Turnover"]
+        fields, conflicts = rules_for([*lines, "EMD Detail", "Required No"])
+        assert not conflicts
+        field = fields[key + "_relaxation"]
+        assert field["normalized"] == expected
+        assert field["value"] == answer
+        assert field["evidence_ids"] == [f"E{i + 1}" for i in range(len(lines))]
+        assert fields[key + "_relaxation_experience"]["status"] == "absent"
+        assert fields[key + "_relaxation_turnover"]["status"] == "absent"
+        assert fields["emd_required"]["normalized"] is False
+
+
+def test_interrupted_relaxation_does_not_guess_scope_or_borrow_the_next_row() -> None:
+    fields, _ = rules_for(
+        [
+            "छूट / MSE",
+            "Relaxation for Years of Experience and Yes | Complete",
+            "Turnover of the bidder 10 Lakh",
+            "Startup Relaxation for Years of Experience Yes | Partial",
+            "Turnover",
+            "Startup Relaxation for Turnover No",
+        ]
+    )
+    assert fields["mse_relaxation"]["status"] == fields["mse_relaxation_experience"]["status"] == "absent"
+    assert fields["startup_relaxation_experience"]["normalized"] == "partial"
+    assert fields["startup_relaxation_turnover"]["normalized"] == "none"
+    assert fields["startup_relaxation"]["status"] == "absent"
+
+
+def test_cached_truncated_scope_cannot_grant_an_experience_waiver() -> None:
+    from app.jobs.detail import with_listing_checks
+
+    fields, _ = rules_for(
+        ["Startup Relaxation for Years of Experience Yes | Complete", "Delivery Period 90 days"]
+    )
+    bad = {**fields["startup_relaxation_experience"], "value": "and Yes | Complete"}
+    cached = {"rules": [bad, fields["delivery_days"]]}
+    result = with_listing_checks(cached, None)
+    assert result["rules"][0]["status"] == "absent"
+    assert result["rules"][0]["normalized"] is None
+    assert result["rules"][1]["normalized"] == 90
+    assert cached["rules"][0]["status"] == "found"
+
+
+def test_relaxation_must_not_cross_a_page_or_an_intervening_cell() -> None:
+    label = "MSE Relaxation for Years of Experience and Yes | Complete"
+    for gap in ([], [SourceLine(text="Other conditions", page=1)]):
+        doc = SourceDocument(
+            "f0",
+            "main",
+            0,
+            "https://bidplus.gem.gov.in/showbidDocument/1",
+            None,
+            "pdf",
+            "extracted",
+            [SourceLine(text=label, page=1), *gap, SourceLine(text="Turnover", page=1 if gap else 2)],
+        )
+        fields, _ = extract_rules(build_evidence([doc]).for_source(0))
+        assert all(r["status"] == "absent" for r in fields if r["key"].startswith("mse_relaxation"))
+
+
 def test_emd_amount_cannot_borrow_no_from_epbg_section() -> None:
     rules, conflicts = rules_for(
         [
