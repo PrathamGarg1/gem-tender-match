@@ -262,6 +262,10 @@ async def test_truncated_by_max_tokens_triggers_repair() -> None:
     model = ScriptedModel(('{"items": []}', "max_tokens"), ('{"items": []}', "end_turn"))
     run = await run_extraction(model, SYSTEM_PROMPT, "USER", 2048)
     assert len(model.calls) == 2 and run.raw == {"items": []}
+    assert "1 to 3 supplied IDs" in model.calls[0][0]
+    assert "1 or 2 exact lines" in model.calls[1][1]
+    assert "1 or 2 exact lines" not in model.calls[0][1]
+    assert model.calls[0][2] == model.calls[1][2] == 2048
 
 
 # Validation ---------------------------------------------------------------------

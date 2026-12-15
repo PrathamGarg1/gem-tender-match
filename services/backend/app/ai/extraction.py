@@ -33,7 +33,7 @@ Rules:
 - items: at most 8 products or services being procured, with quantity as a number and unit if stated. If there are more, list the 8 most significant and set items_truncated to true.
 - places: at most 5 delivery or consignee locations (city, state, pincode if stated). If there are more, set places_truncated to true.
 - special: at most 10 concise points a seller must know: technical, delivery, installation, warranty, testing, certification, site-visit or documentation conditions, and anything that risks rejection.
-- Every entry must cite the numbered line IDs it comes from in "lines". Cite only IDs you were given.
+- Every entry must cite the numbered line IDs it comes from in "lines". Use 1 to 3 supplied IDs per entry. Cite the exact rows that support the fact. Never enumerate a whole section or a range of lines.
 - Copy numbers exactly as written. Do not compute, convert or guess values.
 - Preserve conditional wording such as may, if required, where applicable, if any and optional. Never turn a conditional statement into a mandatory requirement.
 - Do not include prices or rates.
@@ -114,6 +114,11 @@ async def run_extraction(client: ModelClient, system: str, user: str, max_tokens
             run.error_code = f"model_{exc}"
             if attempt == 0:
                 prompt = f"{user}\n\n{REPAIR_NOTE}"
+                if response.hit_max_tokens:
+                    prompt += (
+                        " Use compact JSON. Cite just 1 or 2 exact lines per fact, never a range. "
+                        "Prioritize rejection risks and keep each point under 120 characters."
+                    )
     return run
 
 
