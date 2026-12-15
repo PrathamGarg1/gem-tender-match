@@ -72,6 +72,20 @@ def parse_days(text: str) -> tuple[Normalized, str | None]:
     return (_int_or_float(value) if value is not None else None), "days"
 
 
+def parse_delivery_days(text: str) -> tuple[Normalized, str | None]:
+    """Accept a day count or a numeric field, never a number embedded in unrelated text."""
+    value = text.strip(" :|-")
+    match = re.search(
+        r"(?<![\w.,])(\d+(?:\.\d+)?)\s*(?:(?:calendar|working|business)\s+)?days?\b", value, re.I
+    )
+    if not match:
+        match = re.fullmatch(r"(\d+(?:\.\d+)?)\.?", value)
+    if not match:
+        return None, None
+    days = _num(match[1])
+    return (_int_or_float(days), "days") if days is not None and days > 0 else (None, None)
+
+
 def parse_quantity(text: str) -> tuple[Normalized, str | None]:
     value = _num(text)
     return (_int_or_float(value) if value is not None else None), None
@@ -220,7 +234,7 @@ RULES: list[Rule] = [
         "delivery_days",
         "Delivery period",
         _p(r"\bDelivery\s+(?:Period|Days|Time)\b(?:\s*\(\s*(?:in\s+)?days\s*\))?"),
-        parse_days,
+        parse_delivery_days,
     ),
     Rule("evaluation_method", "Evaluation method", _p(r"\bEvaluation\s+Method\b"), parse_text),
 ]
@@ -365,6 +379,8 @@ def _match_at(rule: Rule, lines: list[EvidenceLine], i: int) -> Match | None:
     else:
         rest = _remainder(text, m.end())
     if found is None:
+        return None
+    if rule.key == "delivery_days" and re.search(r"\b(?:refer|see)\b", searched[: found.start()], re.I):
         return None
     if rule.key == "evaluation_method" and _EVALUATION_HEADING.match(searched[found.end() :]):
         return None

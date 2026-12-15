@@ -24,6 +24,7 @@ from app.api.models import (
 from app.db.database import parse_iso
 from app.db.tenders import summary_from_row
 from app.jobs.states import ReadState, public_status
+from app.rules.labels import parse_delivery_days
 
 if TYPE_CHECKING:
     from app.container import Container
@@ -58,6 +59,21 @@ def read_result(read: sqlite3.Row) -> dict[str, Any]:
 
 def with_listing_checks(result: dict[str, Any], end_at: str | None) -> dict[str, Any]:
     """Reconcile item quantities and dates for fresh and cached documents."""
+    # Older reads could treat an unrelated number following a delivery advisory as days.
+    for rule in result.get("rules", []):
+        if rule["key"] == "delivery_days" and rule["status"] == "found":
+            days, _ = parse_delivery_days(str(rule.get("value") or ""))
+            if days is None or days != rule.get("normalized"):
+                absent = {
+                    **rule,
+                    "value": None,
+                    "normalized": None,
+                    "unit": None,
+                    "status": "absent",
+                    "evidence_ids": [],
+                }
+                result = {**result, "rules": [absent if r is rule else r for r in result["rules"]]}
+            break
     result = separate_breakdowns(result)
     if not end_at or not result:
         return result

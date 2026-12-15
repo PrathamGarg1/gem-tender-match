@@ -335,3 +335,26 @@ def test_two_amounts_for_the_same_schedule_do_conflict() -> None:
     assert conflicts == [
         {"field": "emd_schedule_3", "values": ["60000", "52500"], "evidence_ids": ["E2", "E3"]}
     ]
+
+
+def test_delivery_advisory_cannot_borrow_a_number_from_the_next_field() -> None:
+    from app.jobs.detail import with_listing_checks
+
+    rules, _ = rules_for(
+        [
+            "Please refer to the attached BOQ for the consignee list and delivery period.",
+            "0RCM / Input Tax Credit (ITC) and Reverse Charge Details",
+        ]
+    )
+    assert rules["delivery_days"]["status"] == "absent"
+    for value in ("0 days", "0RCM / Tax", "2. Terms and conditions", "12 weeks"):
+        rules, _ = rules_for(["Delivery Period", value])
+        assert rules["delivery_days"]["status"] == "absent"
+    for value in ("90", "90 working days", "Supply of 3 items within 90 days from contract"):
+        rules, _ = rules_for(["Delivery Period", value])
+        assert rules["delivery_days"]["normalized"] == 90
+    cached = {"rules": [{**rules["delivery_days"], "value": "0RCM / Tax", "normalized": 0}]}
+    clean = with_listing_checks(cached, None)
+    assert clean["rules"][0]["status"] == "absent"
+    assert not clean["rules"][0]["evidence_ids"]
+    assert cached["rules"][0]["status"] == "found"
