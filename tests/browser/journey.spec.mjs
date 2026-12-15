@@ -1,4 +1,7 @@
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import { readFile, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { expect, test } from '@playwright/test';
 
 const button = (page, name) => page.getByRole('button', { name, exact: typeof name === 'string' });
@@ -9,6 +12,17 @@ const shot = async (page, name) => {
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth))
     .toBeLessThanOrEqual(1);
+  if (new URL(page.url()).pathname.startsWith('/admin/')) {
+    const body = page.locator('body');
+    await expect(body).toHaveCSS('--color-background', /\S/);
+    await expect(body).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    // WebKit screenshots inject a style blocked by the dashboard's CSP.
+    // Record the accessibility tree to preserve the policy and console checks.
+    if (page.context().browser().browserType().name() === 'webkit') {
+      await writeFile(test.info().outputPath(name + '.aria.yml'), await body.ariaSnapshot());
+      return;
+    }
+  }
   await page.screenshot({ path: test.info().outputPath(name + '.png'), animations: 'disabled' });
 };
 
@@ -157,6 +171,12 @@ test('Settings offer the existing Android package only when its app link and fil
   let configured = false;
   let fileReady = false;
   const requests = [];
+  const filename = 'onbusiness-tenders.apk';
+  const apkHeaders = {
+    'Content-Type': 'application/vnd.android.package-archive',
+    'Content-Disposition': `attachment; filename="${filename}"`,
+    'Content-Length': '4',
+  };
   await page.route('**/.well-known/assetlinks.json', (route) =>
     route.fulfill({
       json: configured
@@ -173,36 +193,57 @@ test('Settings offer the existing Android package only when its app link and fil
         : [],
     }),
   );
-  await page.route('**/downloads/onbusiness-tenders.apk', (route) => {
-    const method = route.request().method();
-    requests.push(method);
+  const pattern = '**/downloads/' + filename;
+  await page.route(pattern, (route) => {
+    requests.push(route.request().method());
     return route.fulfill({
-      headers: {
-        'Content-Type': fileReady ? 'application/vnd.android.package-archive' : 'text/html',
-        'Content-Disposition': 'attachment; filename="onbusiness-tenders.apk"',
-        'Content-Length': '4',
-      },
-      body: method === 'GET' ? 'test' : '',
+      headers: fileReady ? apkHeaders : { ...apkHeaders, 'Content-Type': 'text/html' },
+      body: '',
     });
   });
-  await page.goto('/settings');
-  await expect(page.getByText('Your data', { exact: true })).toBeVisible();
+  // Wait for the association/file check and icon fonts to settle before reloading.
+  // A hidden button alone can also mean the check hasn't started yet.
+  const loadSettings = async (navigate, responsePattern) => {
+    const [response] = await Promise.all([page.waitForResponse(responsePattern), navigate()]);
+    expect(await response.finished()).toBeNull();
+    await expect(page.getByText('Your data', { exact: true })).toBeVisible();
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+    });
+  };
+  await loadSettings(() => page.goto('/settings'), '**/.well-known/assetlinks.json');
   await expect(download).toHaveCount(0);
   expect(requests).toEqual([]);
   configured = true;
-  await page.reload();
-  await expect.poll(() => requests.slice()).toEqual(['HEAD']);
+  await loadSettings(() => page.reload(), pattern);
+  expect(requests).toEqual(['HEAD']);
   await expect(download).toHaveCount(0);
   fileReady = true;
-  await page.reload();
+  await loadSettings(() => page.reload(), pattern);
   await expect(download).toBeVisible();
-  const pending = page.waitForEvent('download');
-  await download.click();
-  const apk = await pending;
-  expect(apk.suggestedFilename()).toBe('onbusiness-tenders.apk');
-  expect(await apk.failure()).toBeNull();
-  expect(requests).toEqual(['HEAD', 'HEAD', 'GET']);
-  await apk.delete();
+  // WebKit only emits a download event for an actual HTTP response.
+  const server = createServer((req, res) => {
+    requests.push(req.method);
+    res.writeHead(200, apkHeaders);
+    res.end('test');
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/downloads/${filename}`;
+    await page.route(pattern, (route) => route.continue({ url }), { times: 1 });
+    const [apk] = await Promise.all([
+      page.waitForEvent('download', { timeout: 15000 }),
+      download.click(),
+    ]);
+    expect(apk.suggestedFilename()).toBe(filename);
+    expect(await apk.failure()).toBeNull();
+    expect(await readFile(await apk.path(), 'utf8')).toBe('test');
+    expect(requests).toEqual(['HEAD', 'HEAD', 'GET']);
+    await apk.delete();
+  } finally {
+    server.close();
+  }
 });
 
 for (const [width, height, mode] of [
@@ -303,6 +344,7 @@ test('Publishing in admin refreshes an open seller search without starting docum
 test('Admin checks PKCE, bearer-only access and sign-out using an isolated hosted-login fixture', async ({
   page,
   baseURL,
+  browserName,
 }) => {
   const origin = 'https://127.0.0.1:9443';
   const domain = new URL(origin).host;
@@ -364,6 +406,14 @@ test('Admin checks PKCE, bearer-only access and sign-out using an isolated hoste
     }
     expect(url.pathname).toBe('/logout');
     expect(params.get('logout_uri')).toBe(baseURL + '/admin/');
+    // Playwright WebKit rejects synthetic 3xx responses. The test identity
+    // provider can navigate back through a document in the same tab.
+    if (browserName === 'webkit') {
+      return route.fulfill({
+        contentType: 'text/html',
+        body: `<meta http-equiv="refresh" content="0;url=${baseURL}/admin/">`,
+      });
+    }
     return route.fulfill({ status: 302, headers: { location: params.get('logout_uri') } });
   });
   page.on('request', (req) => {
@@ -384,6 +434,7 @@ test('Admin checks PKCE, bearer-only access and sign-out using an isolated hoste
   expect(secrets.every((value) => value === 'Bearer local-access')).toBe(true);
   await button(page, 'Sign out').click();
   await expect(button(page, 'Sign in')).toBeVisible();
+  expect(page.url()).toBe(baseURL + '/admin/');
   expect(tokens).toEqual(['exchange', 'revoke']);
   expect(await page.evaluate(() => sessionStorage.getItem('onbusiness.admin.tokens'))).toBeNull();
 });

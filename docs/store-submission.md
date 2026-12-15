@@ -35,7 +35,7 @@ The app, browser and dashboard use a layered document mark. Regenerate the PNGs 
 
 - Android `applicationId` and iOS `bundleIdentifier`: `in.onbusiness.gemtendermatch` (override with `ANDROID_APPLICATION_ID` / `IOS_BUNDLE_IDENTIFIER`).
 - Version `APP_VERSION` (semantic), Android `ANDROID_VERSION_CODE`, iOS `IOS_BUILD_NUMBER`. EAS uses `appVersionSource: local`, so these values are authoritative. Increase the build numbers for every upload.
-- Android 1.1.0 used version code `2026121502`. Check the latest version in Play before assigning another code. Promote an existing bundle across tracks without rebuilding it.
+- Android 1.1.0 used version code `2026121502`. Promote that bundle from the library when moving it between tracks. For a new upload, check the highest version code used for this package across tracks and add one. For example, if the highest is still `2026121502`, use `2026121503`. Avoid date-based jumps. The Expo configuration checks the [Google Play limit](https://support.google.com/googleplay/android-developer/answer/17367361?hl=en) of 2,100,000,000.
 
 ## Closed testing on Google Play
 

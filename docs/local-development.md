@@ -28,11 +28,15 @@ make preview
 ### Browser verification
 
 ```bash
-pnpm exec playwright install chromium
-pnpm test:browser
+pnpm exec playwright install chromium firefox webkit
+pnpm test:browser --browser chromium
+USE_BUILT_ASSETS=1 pnpm test:browser --browser firefox
+USE_BUILT_ASSETS=1 pnpm test:browser --browser webkit
 ```
 
-The suite uses a separate temporary database, the real local query embedder and scripted model responses. It checks the dashboard sign-in flow with a local identity fixture, publishing, browse-only search, form validation, ranking, evidence, resume, deletion, offline handling, small screens and both colour schemes. It never requires a live credential. Screenshots are under `.local/browser-results/`. Only set `USE_BUILT_ASSETS=1` when the web apps and shared packages have already been built from the current code.
+Run each engine separately so the publication test starts with an empty database. `pnpm test:browser` defaults to Chromium. Leave `PLAYWRIGHT_CHROMIUM_EXECUTABLE` unset for Firefox and WebKit. Only set `USE_BUILT_ASSETS=1` when the web apps and shared packages have already been built from the current code.
+
+The suite uses the real local query embedder, scripted model responses and a local sign-in fixture. It checks publishing, browse-only search, form validation, ranking, evidence, resume, deletion, an HTTP download, offline handling, small screens and both colour schemes. It requires no live credentials. The most recent run writes captures under `.local/browser-results/`. On WebKit the dashboard uses accessibility snapshots and computed styles because the screenshot helper injects an inline style that the dashboard blocks.
 
 ### Mobile app against the local API
 

@@ -29,8 +29,8 @@ Both apps hide listings when their deadlines pass. If this happens offline, the 
 | --- | --- | --- |
 | `APP_ENV` | `development` | `development`, `preview` or `production` |
 | `API_PUBLIC_URL` | `http://localhost:8000` in development | Required for preview and production; the config fails without it |
-| `APP_VERSION` | `1.0.0` | Semantic version shown in stores |
-| `ANDROID_VERSION_CODE` | `1` | Positive integer, increase for every Play upload |
+| `APP_VERSION` | `1.1.0` | Semantic version shown in stores |
+| `ANDROID_VERSION_CODE` | `2026121502` | For a new upload use the highest code already used for this package plus one. Play allows up to 2,100,000,000. |
 | `IOS_BUILD_NUMBER` | `1` | Increase for every App Store Connect upload |
 | `ANDROID_APPLICATION_ID` | `in.onbusiness.gemtendermatch` | Confirm with the owner before the first store upload |
 | `IOS_BUNDLE_IDENTIFIER` | `in.onbusiness.gemtendermatch` | Must match the APNs key's app and SNS APNs platform apps |
@@ -83,7 +83,7 @@ eas submit --profile production --platform android|ios
 ```bash
 export ANDROID_UPLOAD_KEYSTORE=/secure/onbusiness-upload.jks ANDROID_UPLOAD_KEY_ALIAS=onbusiness-upload
 export ANDROID_UPLOAD_KEYSTORE_PASSWORD=... ANDROID_UPLOAD_KEY_PASSWORD=...
-APP_VERSION=1.0.0 ANDROID_VERSION_CODE=1 bash scripts/local/android_release_build.sh
+APP_VERSION="${NEXT_APP_VERSION:?}" ANDROID_VERSION_CODE="${NEXT_ANDROID_VERSION_CODE:?}" bash scripts/local/android_release_build.sh
 ```
 
 It defaults to `APP_ENV=production` and `API_PUBLIC_URL=https://api.mobile.onbusiness.in`. It checks that both files are signed with the upload key and writes them to `apps/mobile/android/app/build/outputs/{apk,bundle}/release/`. The `./plugins/withReleaseSigning` config plugin reads the keystore from Gradle properties. When they are absent it leaves the template's signing as is, so EAS-managed signing is unaffected.

@@ -5,6 +5,8 @@ type AppEnv = 'development' | 'preview' | 'production';
 const APP_ENV = (process.env.APP_ENV ?? 'development') as AppEnv;
 const VERSION = process.env.APP_VERSION ?? '1.1.0';
 const ANDROID_VERSION_CODE = Number(process.env.ANDROID_VERSION_CODE ?? '2026121502');
+// Play limits versionCode across all tracks for one package.
+const PLAY_VERSION_CODE_LIMIT = 2_100_000_000;
 const IOS_BUILD_NUMBER = process.env.IOS_BUILD_NUMBER ?? '1';
 const ANDROID_PACKAGE = process.env.ANDROID_APPLICATION_ID ?? 'in.onbusiness.gemtendermatch';
 const IOS_BUNDLE_ID = process.env.IOS_BUNDLE_IDENTIFIER ?? 'in.onbusiness.gemtendermatch';
@@ -30,8 +32,12 @@ function apiUrl(): string {
   return 'http://localhost:8000';
 }
 
-if (!Number.isInteger(ANDROID_VERSION_CODE) || ANDROID_VERSION_CODE < 1) {
-  throw new Error('ANDROID_VERSION_CODE must be a positive integer.');
+if (
+  !Number.isInteger(ANDROID_VERSION_CODE) ||
+  ANDROID_VERSION_CODE < 1 ||
+  ANDROID_VERSION_CODE > PLAY_VERSION_CODE_LIMIT
+) {
+  throw new Error('ANDROID_VERSION_CODE must be an integer from 1 to 2100000000.');
 }
 
 if (!['development', 'preview', 'production'].includes(APP_ENV))
