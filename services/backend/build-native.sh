@@ -41,6 +41,8 @@ EOF
 # The upstream SQLite download page also publishes SHA3-256 for this archive.
 fetch https://sqlite.org/2026/sqlite-autoconf-3550000.tar.gz \
   1d9c4569215c99f8e8e1c4a8aa405a89105de45bb1ce010a6bfba9dfa74049e8 sqlite3-source
+fetch https://github.com/DanBloomberg/leptonica/releases/download/1.87.0/leptonica-1.87.0.tar.gz \
+  c73363397f96eb1295602bf44d708a994ad42046c791bf03ea0505d829bdb6a7 leptonlib-source
 fetch https://codeload.github.com/tesseract-ocr/tesseract/tar.gz/refs/tags/5.5.5 \
   b02cf6f37cfc95be5bf7e4b2d39e51997b1ac41f7beb4e2bd16777bb67561c79 tesseract-source
 
@@ -60,6 +62,26 @@ LD_LIBRARY_PATH="$lib" /build/sqlite3/usr/bin/sqlite3 :memory: \
   "CREATE VIRTUAL TABLE probe USING fts5(title); SELECT sqlite_version();" | grep -Fx 3.55.0
 package libsqlite3-0 sqlite3 3.55.0 libc6
 package sqlite3 sqlite3 3.55.0 'libc6, zlib1g, libsqlite3-0 (= 3.55.0-0+onbusiness1)'
+
+# PyMuPDF renders PDF pages first. The OCR process only needs ordinary raster
+# input. Avoid pulling OpenJPEG into that second parser through Debian's liblept5.
+(
+  cd leptonlib-source
+  CFLAGS="-O2 -D_FORTIFY_SOURCE=2 -fstack-protector-strong" LDFLAGS="-Wl,-z,relro,-z,now" \
+    ./configure --prefix=/usr --libdir="/usr/lib/$multiarch" --disable-static --disable-programs \
+    --with-libpng --with-jpeg --with-libtiff --with-zlib \
+    --without-libopenjpeg --without-giflib --without-libwebp --without-libwebpmux
+  make -j3
+  make install
+)
+ldconfig
+pkg-config --exact-version=1.87.0 lept
+lept_dir="/build/libleptonica6/usr/lib/$multiarch"
+install -d "$lept_dir"
+cp -a "/usr/lib/$multiarch/"libleptonica.so.6* "$lept_dir/"
+strip --strip-unneeded "$lept_dir/libleptonica.so.6.0.0"
+install -D -m 0644 leptonlib-source/leptonica-license.txt /build/libleptonica6/usr/share/doc/libleptonica6/copyright
+package libleptonica6 leptonlib 1.87.0 'libc6, libjpeg62-turbo, libpng16-16, libtiff6, zlib1g'
 
 # GCC 12 cannot inline the optional ARM dot-product routine with the baseline
 # architecture. Clang 14 selects Tesseract's portable NEON implementation instead.
@@ -82,4 +104,4 @@ install -D -m 0644 tesseract-source/LICENSE "$dest/share/doc/tesseract-ocr/copyr
 install -d "$dest/share/tesseract-ocr/5/tessdata"
 cp -r tesseract-source/tessdata/{configs,tessconfigs} "$dest/share/tesseract-ocr/5/tessdata/"
 "$dest/bin/tesseract" --version
-package tesseract-ocr tesseract 5.5.5 'libc6, libstdc++6, libgcc-s1, libgomp1, liblept5, libtiff6, tesseract-ocr-eng, tesseract-ocr-osd'
+package tesseract-ocr tesseract 5.5.5 'libc6, libstdc++6, libgcc-s1, libgomp1, libleptonica6 (= 1.87.0-0+onbusiness1), libtiff6, tesseract-ocr-eng, tesseract-ocr-osd'

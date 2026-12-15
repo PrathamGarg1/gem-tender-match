@@ -47,14 +47,23 @@ with urllib.request.urlopen(BASE + "/admin/", timeout=5) as response:  # noqa: S
 languages = subprocess.check_output(["/usr/bin/tesseract", "--list-langs"], text=True).splitlines()
 assert {"eng", "hin", "osd"} <= set(languages)
 assert str(pytesseract.get_tesseract_version()) == "5.5.5"
-for library in ("libcurl", "libarchive", "libkrb5", "libgssapi_krb5"):
+for library in ("libcurl", "libarchive", "libkrb5", "libgssapi_krb5", "libopenjp2"):
     assert not list(Path("/usr/lib").glob(f"**/{library}.so*")), library
 links = subprocess.check_output(["/usr/bin/ldd", "/usr/bin/tesseract"], text=True)
 assert "not found" not in links, links
+assert "libleptonica.so.6" in links and "libopenjp2" not in links, links
+ocr_build = subprocess.check_output(["/usr/bin/tesseract", "--version"], text=True)
+assert "leptonica-1.87.0" in ocr_build and "libopenjp2" not in ocr_build.lower(), ocr_build
 page = Image.new("RGB", (860, 140), "white")
 ImageDraw.Draw(page).text((40, 30), "Tender 2754", fill="black", font=ImageFont.load_default(size=64))
 text = pytesseract.image_to_string(page, lang="eng+hin", config="--psm 7", timeout=15)
 assert "2754" in text, text
+with tempfile.TemporaryDirectory() as image_dir:
+    for extension in ("png", "tiff", "jpg"):
+        source = Path(image_dir) / f"scan.{extension}"
+        page.convert("L").save(source)
+        result = pytesseract.image_to_string(str(source), lang="eng+hin", config="--psm 7", timeout=15)
+        assert "2754" in result, (extension, result)
 
 # Exercise Python and the CLI against the same WAL database. Keep this separate
 # from the service under test, which has a single writer.
