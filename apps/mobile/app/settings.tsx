@@ -160,7 +160,7 @@ export default function Settings() {
         <SectionTitle>Your data</SectionTitle>
         <AppText variant="callout">
           {Platform.OS === 'web'
-            ? 'This preview keeps searches, preferences and analysis keys in memory until the page is reloaded.'
+            ? 'This tab keeps searches, preferences and analysis keys in memory until the page is reloaded.'
             : 'You do not need an account. Your searches, preferences and analysis keys are saved in secure storage on this phone.'}
         </AppText>
         <AppText variant="callout">
@@ -184,7 +184,7 @@ export default function Settings() {
 
       <Card>
         <SectionTitle>
-          {Platform.OS === 'web' ? 'Clear this preview' : 'Delete data on this phone'}
+          {Platform.OS === 'web' ? 'Clear this session' : 'Delete data on this phone'}
         </SectionTitle>
         {deleted ? (
           <Banner
@@ -196,7 +196,7 @@ export default function Settings() {
         {confirming ? (
           <Banner
             tone="caution"
-            title="Clear this preview?"
+            title="Clear this session?"
             message="Your saved answers and analyses will be removed from this tab."
             action={{ label: 'Cancel', onPress: () => setConfirming(false) }}
           />

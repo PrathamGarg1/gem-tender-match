@@ -477,3 +477,32 @@ describe('dashboard synchronization', () => {
     });
   });
 });
+
+it('lets visitors browse the catalog while reserving changes for signed-in admins', async () => {
+  const calls: string[] = [];
+  const navigate = vi.fn();
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = input instanceof Request ? input.url : String(input);
+      calls.push(url);
+      if (url === '/admin/overview.json') return json(200, runs(null));
+      if (url.includes('/v1/tenders'))
+        return json(200, { items: [], next_cursor: null, catalog_version: 7 });
+      return json(404, {});
+    }),
+  );
+  render(
+    <App loadConfig={async () => ({ ...CONFIG, publicOverview: true })} navigate={navigate} />,
+  );
+  expect(await screen.findByTestId('open-tenders')).toHaveTextContent('41,234');
+  expect(screen.queryByRole('button', { name: 'Full index rebuild' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Refresh GeM and update index' })).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Run history' })).toBeNull();
+  expect(screen.getByRole('link', { name: 'Search tenders' })).toHaveAttribute('href', '/');
+  expect(calls.every((url) => !url.includes('/v1/admin/'))).toBe(true);
+  await userEvent.click(screen.getByRole('button', { name: 'Sign in to manage' }));
+  await waitFor(() =>
+    expect(navigate).toHaveBeenCalledWith(expect.stringContaining('https://auth.example.test/')),
+  );
+});

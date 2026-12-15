@@ -6,6 +6,7 @@
 
 export interface AdminConfig {
   authRequired: boolean;
+  publicOverview?: boolean;
   cognitoDomain: string;
   clientId: string;
 }

@@ -312,7 +312,7 @@ export default function Preferences() {
           </Card>
           <AppText variant="caption" tone="secondary">
             {Platform.OS === 'web'
-              ? 'This preview keeps your profile in memory until reload.'
+              ? 'This tab keeps your profile in memory until reload.'
               : 'Your profile is saved on this device.'}{' '}
             When you confirm a shortlist, our server sends the search and your answers to Amazon
             Bedrock in the US for ranking. Leave out personal and confidential details.

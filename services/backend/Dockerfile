@@ -19,14 +19,19 @@ RUN corepack enable && corepack prepare pnpm@10.33.4 --activate
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages ./packages
 COPY apps/admin ./apps/admin
-COPY apps/mobile/package.json ./apps/mobile/package.json
+COPY apps/mobile ./apps/mobile
 COPY infra/cdk/package.json ./infra/cdk/package.json
 # shared-types is a mobile dependency, not an admin one, so the admin filter
 # alone leaves it without node_modules and `tsc` missing.
 RUN pnpm install --frozen-lockfile --ignore-scripts \
-      --filter "@onbusiness/admin..." --filter "./packages/**" \
+      --filter "@onbusiness/admin..." --filter "@onbusiness/mobile..." --filter "./packages/**" \
     && pnpm --filter "./packages/**" run build \
     && pnpm --filter @onbusiness/admin run build
+
+# The web client always uses the current origin at runtime. Never bundle local preview settings.
+RUN APP_ENV=production EXPO_NO_TELEMETRY=1 CI=1 API_DOMAIN_NAME=api.mobile.onbusiness.in \
+    API_PUBLIC_URL=https://api.mobile.onbusiness.in \
+    pnpm --filter @onbusiness/mobile run export:web --max-workers 2
 
 FROM ${PYTHON_IMAGE} AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -53,6 +58,7 @@ RUN /app/.venv/bin/python /tmp/fetch_embedding_model.py /opt/models/bge-small-en
     && rm /tmp/fetch_embedding_model.py
 
 COPY --from=admin /src/apps/admin/dist /opt/admin
+COPY --from=admin /src/apps/mobile/dist /opt/seller
 
 RUN useradd --system --uid 10001 --user-group --home-dir /var/lib/onbusiness-gem --no-create-home onbusiness \
     && rm /usr/local/bin/uv
@@ -63,6 +69,7 @@ ENV PATH=/app/.venv/bin:$PATH \
     DATABASE_PATH=/var/lib/onbusiness-gem/app.db \
     TEMP_DIR=/var/lib/onbusiness-gem/tmp \
     EMBEDDING_MODEL_DIR=/opt/models/bge-small-en-v1.5 \
+    SELLER_STATIC_DIR=/opt/seller \
     ADMIN_STATIC_DIR=/opt/admin \
     OCR_LANGUAGES=eng+hin
 

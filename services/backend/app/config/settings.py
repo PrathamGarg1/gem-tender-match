@@ -63,6 +63,8 @@ class Settings(BaseSettings):
     api_public_url: str = "http://localhost:8000"
     mobile_deep_link_scheme: str = "onbusinessgem"
     admin_static_dir: Path | None = None
+    seller_static_dir: Path | None = None
+    admin_public_overview: bool = False
     privacy_policy_url: str | None = None
     ios_team_id: str | None = None
     ios_bundle_identifier: str = "in.onbusiness.gemtendermatch"

@@ -15,7 +15,7 @@ const extra = (Constants.expoConfig?.extra ?? {}) as Partial<AppConfig> & {
   androidPushConfigured?: boolean;
 };
 
-// Browser QA runs against the same local origin as the preview bundle.
+// Web and its API share an origin in both the local preview and production.
 const previewOrigin =
   Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.origin : null;
 export const config: AppConfig = {

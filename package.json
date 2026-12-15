@@ -8,7 +8,7 @@
     "node": ">=22.22.2 <23"
   },
   "scripts": {
-    "build": "pnpm -r --filter ./packages/** run build && pnpm --filter @onbusiness/admin run build",
+    "build": "pnpm -r --filter \"./packages/**\" run build && pnpm --filter @onbusiness/admin run build",
     "typecheck": "pnpm -r run typecheck",
     "lint": "pnpm -r run lint",
     "test": "pnpm -r run test",

@@ -3,8 +3,8 @@ import type { ConfigContext, ExpoConfig } from 'expo/config';
 type AppEnv = 'development' | 'preview' | 'production';
 
 const APP_ENV = (process.env.APP_ENV ?? 'development') as AppEnv;
-const VERSION = process.env.APP_VERSION ?? '1.0.0';
-const ANDROID_VERSION_CODE = Number(process.env.ANDROID_VERSION_CODE ?? '1');
+const VERSION = process.env.APP_VERSION ?? '1.1.0';
+const ANDROID_VERSION_CODE = Number(process.env.ANDROID_VERSION_CODE ?? '2026121501');
 const IOS_BUILD_NUMBER = process.env.IOS_BUILD_NUMBER ?? '1';
 const ANDROID_PACKAGE = process.env.ANDROID_APPLICATION_ID ?? 'in.onbusiness.gemtendermatch';
 const IOS_BUNDLE_ID = process.env.IOS_BUNDLE_IDENTIFIER ?? 'in.onbusiness.gemtendermatch';
@@ -43,7 +43,12 @@ const release = APP_ENV !== 'development';
 
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
-  name: APP_ENV === 'production' ? 'OnBusiness Tenders' : `OnBusiness Tenders (${APP_ENV})`,
+  name:
+    APP_ENV === 'production'
+      ? ANDROID_PACKAGE === 'in.onbusiness.gemtendermatch.direct'
+        ? 'OnBusiness Tenders Direct'
+        : 'OnBusiness Tenders'
+      : `OnBusiness Tenders (${APP_ENV})`,
   slug: 'onbusiness-gem-tender-match',
   owner: process.env.EAS_OWNER || undefined,
   version: VERSION,

@@ -11,6 +11,13 @@
 .local
 apps/mobile/*
 !apps/mobile/package.json
+!apps/mobile/app
+!apps/mobile/src
+!apps/mobile/assets
+!apps/mobile/plugins
+!apps/mobile/tsconfig.json
+!apps/mobile/babel.config.js
+!apps/mobile/app.config.ts
 apps/mobile/android
 apps/mobile/ios
 infra/cdk/*

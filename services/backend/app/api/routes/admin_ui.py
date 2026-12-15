@@ -54,10 +54,36 @@ def build_router(static_dir: Path | None) -> APIRouter:
         return JSONResponse(
             {
                 "authRequired": not s.is_local,
+                **({"publicOverview": True} if s.admin_public_overview and not s.is_local else {}),
                 "cognitoDomain": s.cognito_domain or "",
                 "clientId": s.cognito_app_client_id or "",
             },
             headers={**admin_headers(s), "Cache-Control": "no-store"},
+        )
+
+    @router.get("/admin/overview.json")
+    def overview(container: Container = Depends(get_container)) -> JSONResponse:
+        settings = container.settings
+        if not settings.admin_public_overview:
+            raise ApiException(404, "not_found", "Not found.")
+        if container.catalog is None:
+            raise ApiException(503, "catalog_unavailable", "Catalog unavailable.")
+        status = container.catalog.status()
+        # Public counts and publication times only. Run history and all commands require an admin.
+        summary = status.model_dump(
+            mode="json",
+            include={
+                "catalog_version",
+                "last_successful_refresh_at",
+                "open_tenders",
+                "index_version",
+                "stale",
+                "daily_refresh_hour_ist",
+            },
+        )
+        return JSONResponse(
+            {"status": {**summary, "current_run": None}, "runs": []},
+            headers={**admin_headers(settings), "Cache-Control": "no-store"},
         )
 
     if static_dir is None:

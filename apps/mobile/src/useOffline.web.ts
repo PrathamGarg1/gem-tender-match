@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 // Use browser connectivity events. The native reachability probe would make
-// repeated requests outside the local preview and misreport offline status.
+// repeated requests to a third-party server and misreport offline status.
 export function useOffline() {
   const [offline, setOffline] = useState(false);
   useEffect(() => {

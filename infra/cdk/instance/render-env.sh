@@ -16,6 +16,7 @@ tmp="$(mktemp /etc/onbusiness-gem/app.env.XXXXXX)"
 chmod 0600 "$tmp"
 cat > "$tmp" <<ENV
 APP_ENV=$app_env
+ADMIN_PUBLIC_OVERVIEW=true
 LOG_LEVEL=INFO
 AWS_DEFAULT_REGION=$AWS_REGION
 AWS_PRIMARY_REGION=$AWS_REGION

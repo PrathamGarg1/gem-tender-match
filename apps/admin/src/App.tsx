@@ -21,7 +21,12 @@ type View =
   | { kind: 'unavailable' }
   | { kind: 'signed-out'; config: AdminConfig; message?: string }
   | { kind: 'forbidden'; config: AdminConfig }
-  | { kind: 'ready'; api: Api; account?: { username: string; config: AdminConfig } };
+  | {
+      kind: 'ready';
+      api: Api;
+      guest?: AdminConfig;
+      account?: { username: string; config: AdminConfig };
+    };
 
 export async function fetchConfig(): Promise<AdminConfig> {
   const response = await fetch('/admin/config.json', {
@@ -69,6 +74,24 @@ export function App({ loadConfig = fetchConfig, navigate = goTo }: AppProps) {
       }
       if (closed) return;
       if (!hasSession()) {
+        if (config.publicOverview === true) {
+          setView({
+            kind: 'ready',
+            guest: config,
+            api: {
+              ...publicApi,
+              async catalogRuns() {
+                const response = await fetch('/admin/overview.json', {
+                  cache: 'no-store',
+                  signal: AbortSignal.timeout(15000),
+                });
+                if (!response.ok) throw new Error('Catalog unavailable');
+                return response.json();
+              },
+            },
+          });
+          return;
+        }
         setView({ kind: 'signed-out', config });
         return;
       }
@@ -119,11 +142,12 @@ export function App({ loadConfig = fetchConfig, navigate = goTo }: AppProps) {
   };
 
   if (view.kind === 'ready' && !redirecting) {
-    const account = view.account;
+    const { account, guest } = view;
     return (
       <Catalog
         api={view.api}
         publicApi={publicApi}
+        signIn={guest ? () => void redirect(guest, true) : undefined}
         account={
           account && {
             username: account.username,

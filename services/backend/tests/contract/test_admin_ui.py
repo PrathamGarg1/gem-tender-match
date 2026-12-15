@@ -142,3 +142,50 @@ def test_no_second_catalog_scheduler_exists() -> None:
             ):
                 starters.append(f"{path.relative_to(BACKEND)}:{node.lineno}")
     assert starters and all(s.startswith("app/api/routes/admin.py") for s in starters), starters
+
+
+def test_seller_export_and_public_overview_keep_admin_operations_protected(tmp_path: Path) -> None:
+    dist = tmp_path / "seller"
+    (dist / "_expo").mkdir(parents=True)
+    (dist / "assets").mkdir()
+    (dist / "index.html").write_text("<title>OnBusiness Tenders</title>")
+    (dist / "_expo/app.js").write_text("window.appLoaded = true;")
+    (dist / "assets/image.png").write_bytes(b"test")
+    (dist / "favicon.ico").write_bytes(b"icon")
+    (dist / "metadata.json").write_text("{}")
+    with client_for(
+        tmp_path,
+        app_env="development",
+        cognito_domain="login.example.test",
+        cognito_app_client_id="test-spa",
+        admin_public_overview=True,
+        seller_static_dir=dist,
+    ) as client:
+        cfg = client.get("/admin/config.json").json()
+        assert cfg["publicOverview"] and cfg["authRequired"]
+        overview = client.get("/admin/overview.json")
+        assert overview.status_code == 200 and overview.json()["runs"] == []
+        assert overview.json()["status"]["current_run"] is None
+        assert (
+            overview.json()["status"]["catalog_version"]
+            == client.get("/v1/tenders").json()["catalog_version"]
+        )
+        assert client.get("/v1/admin/catalog-runs").status_code == 401
+        assert client.post("/v1/admin/catalog/refresh").status_code == 401
+        assert client.post("/v1/admin/catalog/rebuild", json={"confirmation": "REBUILD"}).status_code == 401
+        for path in ("/", "/preferences", "/settings", "/results", "/tender/GEM%2F2026%2FB%2F123"):
+            response = client.get(path)
+            assert response.status_code == 200 and "OnBusiness Tenders" in response.text
+            assert response.headers["cache-control"] == "no-store"
+            assert "script-src 'self'" in response.headers["content-security-policy"]
+            assert client.head(path).status_code == 200
+        for asset in ("/_expo/app.js", "/assets/image.png", "/favicon.ico"):
+            assert client.get(asset).status_code == 200
+        for path in ("/metadata.json", "/v1/missing", "/_expo/..%2Fmetadata.json"):
+            assert client.get(path).status_code == 404
+
+
+def test_public_overview_disabled_by_default(tmp_path: Path) -> None:
+    with client_for(tmp_path, app_env="development") as client:
+        assert client.get("/admin/overview.json").status_code == 404
+        assert client.get("/").status_code == 404

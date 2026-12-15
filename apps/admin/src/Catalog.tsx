@@ -37,12 +37,15 @@ export function Catalog({
   api,
   publicApi = api,
   account,
+  signIn,
 }: {
+  signIn?: () => void;
   api: Api;
   publicApi?: Api;
   account?: { username: string; logout: () => void };
 }) {
-  const [section, setSection] = useState(locationSection);
+  const [selectedSection, setSection] = useState(locationSection);
+  const section = signIn && selectedSection === 'history' ? 'overview' : selectedSection;
   const { data, active, busy, checking, load, execute, readError, writeError, dismissError } =
     useCatalog(api);
   const [rebuild, setRebuild] = useState(false);
@@ -95,12 +98,14 @@ export function Catalog({
         <div className="shell topbar">
           <Brand />
           <nav aria-label="Catalog">
-            {sections.map(([id, label, icon]) => (
-              <a key={id} href={'#' + id} aria-current={section === id ? 'page' : undefined}>
-                <Icon name={icon} />
-                {label}
-              </a>
-            ))}
+            {sections
+              .filter(([id]) => !signIn || id !== 'history')
+              .map(([id, label, icon]) => (
+                <a key={id} href={'#' + id} aria-current={section === id ? 'page' : undefined}>
+                  <Icon name={icon} />
+                  {label}
+                </a>
+              ))}
           </nav>
           <div className="session">
             <button
@@ -171,27 +176,40 @@ export function Catalog({
                 <h1>Tender catalog</h1>
                 <p>{active ? 'Checking run progress every 3 seconds.' : schedule}</p>
               </div>
-              <div className="actions">
-                <button
-                  className="secondary"
-                  disabled={blocked || active}
-                  onClick={() => setRebuild(true)}
-                >
-                  <Icon name="database" />
-                  {busy === 'rebuild' ? 'Starting rebuild…' : 'Full index rebuild'}
-                </button>
-                <button
-                  disabled={blocked || active}
-                  onClick={() => void execute({ action: 'refresh' })}
-                >
-                  <Icon name="refresh" />
-                  {busy === 'refresh' ? 'Starting refresh…' : 'Refresh GeM and update index'}
-                </button>
-              </div>
+              {signIn ? (
+                <div className="actions">
+                  <a href="/" className="link">
+                    Search tenders
+                  </a>
+                  <button className="secondary" onClick={signIn}>
+                    Sign in to manage
+                  </button>
+                </div>
+              ) : (
+                <div className="actions">
+                  <button
+                    className="secondary"
+                    disabled={blocked || active}
+                    onClick={() => setRebuild(true)}
+                  >
+                    <Icon name="database" />
+                    {busy === 'rebuild' ? 'Starting rebuild…' : 'Full index rebuild'}
+                  </button>
+                  <button
+                    disabled={blocked || active}
+                    onClick={() => void execute({ action: 'refresh' })}
+                  >
+                    <Icon name="refresh" />
+                    {busy === 'refresh' ? 'Starting refresh…' : 'Refresh GeM and update index'}
+                  </button>
+                </div>
+              )}
             </div>
 
             <Summary status={data.status} />
-            {shown ? (
+            {signIn ? (
+              <TenderPreview api={publicApi} version={data.status.catalog_version} />
+            ) : shown ? (
               <div className="columns">
                 <RunPanel
                   run={shown}
@@ -211,7 +229,8 @@ export function Catalog({
                 </p>
               </section>
             )}
-            {!blocked &&
+            {!signIn &&
+              !blocked &&
               (rebuild || (current?.run_id === cancelId && current?.status === 'running')) && (
                 <Confirm
                   action={rebuild ? 'rebuild' : 'cancel'}

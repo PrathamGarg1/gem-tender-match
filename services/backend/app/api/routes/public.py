@@ -41,7 +41,7 @@ PRIVACY_BODY = """
 It is not affiliated with GeM or the Government of India. Sellers can use it without an account.</p>
 <h2>What stays on your device</h2>
 <p>The app saves recent searches, business preferences, a copy of the answers for each analysis
-and private access keys in your phone's secure storage. The local browser preview keeps these in
+and private access keys in your phone's secure storage. The web app keeps these in
 memory until the page reloads. Use “Delete my data” in Settings to clear this data and saved matches.</p>
 <h2>Search and matching</h2>
 <p>Your search words are sent to our server and are not saved or logged by the app server.

@@ -43,3 +43,11 @@ query = model.embed_query("reverse osmosis plant")
 assert query.shape == (384,) and np.isclose(np.linalg.norm(query), 1.0)
 model.close()
 print("Non-root API, empty catalog, worker, admin, English and Hindi OCR, and offline query embedding passed")
+
+for path in ("/", "/results", "/settings", "/tender/GEM%2F2026%2FB%2F123"):
+    with urllib.request.urlopen(BASE + path, timeout=5) as response:  # noqa: S310
+        body = response.read()
+        assert response.status == 200 and b"<title>OnBusiness Tenders</title>" in body
+        assert b"/_expo/static/" in body
+        assert "no-store" in response.headers["Cache-Control"]
+print("Production seller export and direct routes passed")
