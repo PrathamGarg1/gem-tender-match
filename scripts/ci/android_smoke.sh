@@ -34,7 +34,13 @@ for attempt in 1 2 3; do
   if [[ $attempt == 3 ]] || ! grep -Eq 'could not resolve plugin artifact|Could not (GET|HEAD) .https://|Could not download .*\.jar' "$RUNNER_TEMP/android-build.log"; then
     exit 1
   fi
-  echo "Gradle dependency lookup failed. Retrying the same pinned build."
+  if grep -Fq "could not resolve plugin artifact 'org.gradle.toolchains.foojay-resolver-convention:" "$RUNNER_TEMP/android-build.log"; then
+    [[ $("$JAVA_HOME/bin/javac" -version) == "javac 17."* ]]
+    node scripts/ci/react_native_build_tools.cjs local-jdk
+  elif grep -Fq "could not resolve plugin artifact 'com.ncorti.ktfmt.gradle:" "$RUNNER_TEMP/android-build.log"; then
+    node scripts/ci/react_native_build_tools.cjs unused-formatter
+  fi
+  echo "Gradle dependency lookup failed. Retrying with the pinned runtime dependencies."
   sleep "$((attempt * 15))"
 done
 apk="apps/mobile/android/app/build/outputs/apk/release/app-release.apk"
