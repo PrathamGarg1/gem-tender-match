@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
+from app.ai.boq import separate_breakdowns
 from app.api.models import (
     ConflictWarning,
     DeliveryPlace,
@@ -56,7 +57,8 @@ def read_result(read: sqlite3.Row) -> dict[str, Any]:
 
 
 def with_listing_checks(result: dict[str, Any], end_at: str | None) -> dict[str, Any]:
-    """Compare dates at read time, including previously cached documents and extensions."""
+    """Reconcile item quantities and dates for fresh and cached documents."""
+    result = separate_breakdowns(result)
     if not end_at or not result:
         return result
     rule = next(

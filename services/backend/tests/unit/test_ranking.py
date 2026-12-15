@@ -568,3 +568,44 @@ def test_schedule_limit_is_checked_without_implying_the_seller_chose_a_lot() -> 
     assert not result.strong_match
     shown = JobService._recommendation(c, result, prefs)
     assert shown.emd and shown.emd.key == "emd_by_schedule" and shown.emd.normalized is None
+
+
+def test_schedule_split_does_not_double_count_attachment_items_in_cached_reads() -> None:
+    from app.jobs.detail import with_listing_checks
+
+    def row(name: str, count: int, ref: str) -> dict[str, Any]:
+        return {"name": name, "quantity": count, "unit": "pieces", "evidence_ids": [ref]}
+
+    c = candidate("B1", [rule("total_quantity", 12)])
+    c.result["evidence"] = [
+        {"evidence_id": ref, "file_id": file, "text": "Office seating"}
+        for ref, file in [("E1", "bid"), ("E2", "bid"), ("E3", "schedule"), ("E4", "schedule")]
+    ]
+    c.result["boq"] = [row("Plastic chair", 10, "E3"), row("Office chair", 2, "E4")]
+    c.ai["items"] = [row("Chairs", 12, "E2"), row("Swivel chair", 2, "E4")]
+    original = c.result
+    c.result = with_listing_checks(original, None)
+    assert len(original["ai"]["items"]) == 2
+    assert c.ai["items"] == [row("Chairs", 12, "E2")]
+    assert with_listing_checks(c.result, None) == c.result
+    assert c.result["meta"]["conflicts"][0]["field"] == "Item breakdown"
+    prefs = SellerPreferences()
+    checks = check_eligibility(c, prefs)
+    assert any("breakdown" in text for text in checks.cautions)
+    summary = candidate_summary(c, checks)
+    assert [item["quantity"] for item in summary["items"]] == [10, 2]
+    assert not validate_ranking(
+        {"recommendations": [entry("B1")]}, {"B1": c}, {"B1": summary}, {"B1": checks}, prefs, 70
+    )[0].strong_match
+    from copy import deepcopy
+
+    spreadsheet = deepcopy(original)
+    spreadsheet["ai"]["items"] = [row("Swivel chair", 2, "E3")]
+    assert with_listing_checks(spreadsheet, None)["ai"]["items"] == []
+    original["boq"][0]["quantity"] = 9
+    assert with_listing_checks(original, None) == original
+    original["boq"][0]["quantity"] = 10
+    original["boq"][0]["unit"] = "kg"
+    assert with_listing_checks(original, None) == original
+    original["boq"] = [row("Office seating", 12, "E3")]
+    assert not with_listing_checks(original, None)["meta"].get("conflicts")

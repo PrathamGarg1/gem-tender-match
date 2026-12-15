@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.ai.boq import complete_counts
 from app.ai.extraction import numbers_in
 from app.api.models import SellerPreferences
 
@@ -149,6 +150,10 @@ def check_eligibility(candidate: RankCandidate, prefs: SellerPreferences) -> Eli
             "The bid and bill of quantities give different totals. Check both before bidding."
         )
 
+    if any(c.get("field") == "Item breakdown" for c in candidate.result.get("meta", {}).get("conflicts", [])):
+        result.cautions.append(
+            "The total matches, but the item breakdown differs. Verify quantities before quoting."
+        )
     if any(c.get("field") == "Closing time" for c in candidate.result.get("meta", {}).get("conflicts", [])):
         if "/R/" in candidate.bid_number:
             result.cautions.append(
@@ -327,7 +332,15 @@ def _summary_facts(candidate: RankCandidate, eligibility: Eligibility) -> dict[s
     # Supply structured quantities and delivery days even if the model could
     # extract only the title from a long spreadsheet.
     boq = candidate.result.get("boq", [])
-    if boq:
+    total = rules.get("total_quantity", {})
+    if (
+        total.get("status") == "found"
+        and not ai.get("boq_truncated")
+        and complete_counts(boq, total.get("normalized"))
+    ):
+        # A complete schedule already accounts for every unit. The PDF can group them differently.
+        items = boq
+    elif boq:
         names = {str(row["name"]).casefold() for row in boq[:8]}
         items = [*boq[:3], *(item for item in items if str(item["name"]).casefold() not in names), *boq[3:8]]
     return {

@@ -234,17 +234,11 @@ export default function TenderDetailScreen() {
     detail.requirements.find((r) => r.key === 'emd_amount' && r.status !== 'absent');
   const read = detail.read_status === 'ready' || detail.read_status === 'incomplete';
   const place = !detail.flags.stale && detail.places[0];
-  const items = [
-    ...detail.boq_rows,
-    ...detail.items.filter(
-      (item) =>
-        !detail.boq_rows.some(
-          (row) =>
-            row.name.trim().toLowerCase() === item.name.trim().toLowerCase() &&
-            (item.quantity == null || item.quantity === row.quantity),
-        ),
-    ),
-  ];
+  const hasSchedule = detail.boq_rows.length > 0;
+  const itemGroups = [
+    { title: 'Bill of quantities', items: detail.boq_rows },
+    { title: hasSchedule ? 'Document items' : 'Items and quantities', items: detail.items },
+  ].filter((group) => group.items.length > 0);
   const facts = detail.requirements
     .filter((r) => r.status !== 'absent')
     .sort(
@@ -356,12 +350,20 @@ export default function TenderDetailScreen() {
               <Banner
                 key={c.field}
                 tone={auction ? 'info' : 'caution'}
-                title={auction ? 'Reverse auction' : 'Sources disagree'}
+                title={
+                  auction
+                    ? 'Reverse auction'
+                    : c.field === 'Item breakdown'
+                      ? 'Check item quantities'
+                      : 'Sources disagree'
+                }
                 message={
                   auction
                     ? 'The auction and original bid have separate closing times. ' +
                       c.values.join(' · ')
-                    : `${label} differs. ${c.values.join(' vs ')}`
+                    : c.field === 'Item breakdown'
+                      ? 'The total matches, but the documents split the items differently.'
+                      : `${label} differs. ${c.values.join(' vs ')}`
                 }
               />
             );
@@ -382,13 +384,18 @@ export default function TenderDetailScreen() {
             </Card>
           ) : null}
 
-          {items.length > 0 ? (
-            <Card>
-              <SectionTitle>Items and quantities</SectionTitle>
+          {itemGroups.length > 1 ? (
+            <AppText variant="callout" tone="secondary">
+              These lists can cover the same order. Compare quantities before quoting.
+            </AppText>
+          ) : null}
+          {itemGroups.map(({ title, items }) => (
+            <Card key={title}>
+              <SectionTitle>{title}</SectionTitle>
               {items.slice(0, rowsShown).map((item, i) => (
                 <Fact
                   key={`${item.name}-${i}`}
-                  label={item.source === 'boq' ? 'From bill of quantities' : 'Item'}
+                  label={item.source === 'boq' ? 'Schedule item' : 'Item'}
                   value={[
                     item.name,
                     item.quantity !== null
@@ -415,7 +422,7 @@ export default function TenderDetailScreen() {
                 />
               ) : null}
             </Card>
-          ) : null}
+          ))}
 
           {detail.places.length > 0 ? (
             <Card>

@@ -132,3 +132,77 @@ def quantity_conflict(
         "values": [f"{paper:,f} in the bid document", f"{computed.normalize():,f} across the BoQ rows"],
         "evidence_ids": [*total["evidence_ids"], *(i for r in rows for i in r["evidence_ids"])],
     }
+
+
+def complete_counts(rows: list[dict[str, Any]], total: Any) -> list[int]:
+    """Only compare positive counts in pieces. Weights and partial schedules are ambiguous."""
+    if not rows or not isinstance(total, int | float) or total <= 0:
+        return []
+    quantities: list[int] = []
+    for row in rows:
+        value = row.get("quantity")
+        unit = str(row.get("unit") or "").lower().strip().rstrip(".")
+        if unit not in {"", "no", "nos", "piece", "pieces", "pcs", "pc", "unit", "units"}:
+            return []
+        if (
+            not isinstance(value, int | float)
+            or not math.isfinite(value)
+            or value <= 0
+            or value != int(value)
+        ):
+            return []
+        quantities.append(int(value))
+    return sorted(quantities) if sum(quantities) == total else []
+
+
+def separate_breakdowns(result: dict[str, Any]) -> dict[str, Any]:
+    """Keep the printed breakdown separate from a schedule covering the same order.
+
+    Reconcile at read time so older cached results also benefit without another model call.
+    """
+    ai = result.get("ai", {})
+    rows = result.get("boq", [])
+    if not rows or not ai.get("items") or ai.get("boq_truncated"):
+        return result
+    total = next(
+        (r for r in result.get("rules", []) if r["key"] == "total_quantity" and r["status"] == "found"),
+        None,
+    )
+    if not total:
+        return result
+    count = total.get("normalized")
+    schedule = complete_counts(rows, count)
+    if not schedule:
+        return result
+    # A model may cite the previous spreadsheet row. Prefer the actual parsed
+    # cells for every line already represented by the complete schedule.
+    covered = {ref for row in rows for ref in row["evidence_ids"]}
+    independent = [item for item in ai["items"] if not set(item["evidence_ids"]) <= covered]
+    result = {**result, "ai": {**ai, "items": independent}}
+    files = {e["evidence_id"]: e.get("file_id") for e in result.get("evidence", [])}
+    origins = {files.get(i) for i in total["evidence_ids"]}
+    if len(origins) != 1 or None in origins:
+        return result
+    primary = [item for item in independent if {files.get(i) for i in item["evidence_ids"]} == origins]
+    printed = complete_counts(primary, count)
+    if not printed:
+        return result
+    clean = {**result, "ai": {**ai, "items": primary}}
+    meta = result.get("meta", {})
+    conflicts = meta.get("conflicts", [])
+    if printed == schedule or any(c["field"] == "Item breakdown" for c in conflicts):
+        return clean
+    difference = {
+        "field": "Item breakdown",
+        "values": [
+            f"{len(primary)} lines in the bid document",
+            f"{len(rows)} lines in the bill of quantities",
+        ]
+        if len(primary) != len(rows)
+        else [
+            "Quantities per item in the bid document",
+            "Different quantities per item in the bill of quantities",
+        ],
+        "evidence_ids": list(dict.fromkeys(i for r in [*primary, *rows] for i in r["evidence_ids"])),
+    }
+    return {**clean, "meta": {**meta, "conflicts": [*conflicts, difference]}}

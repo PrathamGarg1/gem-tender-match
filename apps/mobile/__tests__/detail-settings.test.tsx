@@ -157,6 +157,30 @@ function detail(overrides: Partial<TenderDetail> = {}): TenderDetail {
 }
 
 describe('tender detail', () => {
+  it('shows separate item lists when the schedule splits the same order differently', async () => {
+    const api = installApi();
+    api.tender.mockResolvedValue(
+      detail({
+        conflicts: [
+          { field: 'Item breakdown', evidence_ids: ['E3'], values: ['1 line', '2 lines'] },
+        ],
+        boq_rows: ['Unit A', 'Unit B'].map((name) => ({
+          name,
+          quantity: 1,
+          unit: 'Nos',
+          evidence_ids: ['E3'],
+          source: 'boq' as const,
+        })),
+      }),
+    );
+    await renderRouter('./app', { initialUrl: '/tender/' + encodeURIComponent(bid(1)) });
+    expect(await screen.findByText('Check item quantities')).toBeTruthy();
+    expect(screen.getByText('Bill of quantities')).toBeTruthy();
+    expect(screen.getByText('Document items')).toBeTruthy();
+    expect(screen.getByText(/Unit A · 1 Nos/)).toBeTruthy();
+    expect(screen.getByText(/RO plant 500 LPH · 2 Nos/)).toBeTruthy();
+  });
+
   it('distinguishes the auction deadline and displays each schedule deposit separately', async () => {
     const api = installApi();
     const auction = 'GEM/2030/R/700001';
