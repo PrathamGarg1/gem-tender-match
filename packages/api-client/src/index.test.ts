@@ -153,6 +153,46 @@ describe('api client', () => {
     });
   });
 
+  it('retries a dropped connection once for reads and recreates a consumed browse body', async () => {
+    const seen: string[] = [];
+    const api = createApi({
+      baseUrl: 'https://api.example.test',
+      fetch: async (input) => {
+        const request = input as Request;
+        seen.push(request.method === 'GET' ? 'read' : await request.text());
+        if (seen.length % 2) throw new TypeError('network disconnected');
+        return jsonResponse(200, { status: 'ok' });
+      },
+    });
+    await api.live();
+    await api.search({ query: 'RO plant', limit: 50, start_analysis: false });
+    expect(seen.slice(0, 2)).toEqual(['read', 'read']);
+    expect(seen).toHaveLength(4);
+    expect(seen[2]).toEqual(seen[3]);
+    expect(JSON.parse(seen[3]!)).toEqual({ query: 'RO plant', limit: 50, start_analysis: false });
+  });
+
+  it('does not replay a paid search, a notification write or an HTTP error', async () => {
+    const methods: string[] = [];
+    const api = createApi({
+      baseUrl: 'https://api.example.test',
+      fetch: async (input) => {
+        const method = (input as Request).method;
+        methods.push(method);
+        if (method === 'GET') return jsonResponse(503, { error: { code: 'unavailable' } });
+        throw new TypeError('connection lost');
+      },
+    });
+    await expect(
+      api.search({ query: 'RO', limit: 50, start_analysis: true }, 'job-key'),
+    ).rejects.toMatchObject({ code: 'network_error' });
+    await expect(api.unregisterNotification('id', 'key')).rejects.toMatchObject({
+      code: 'network_error',
+    });
+    await expect(api.live()).rejects.toMatchObject({ code: 'unavailable' });
+    expect(methods).toEqual(['POST', 'DELETE', 'GET']);
+  });
+
   it('reports network failures as retryable', async () => {
     const api = createApi({
       baseUrl: 'https://api.example.test',

@@ -12,6 +12,15 @@ ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.9.30@sha256:538e0b39736e7feae937a65983e49d2a
 
 FROM ${UV_IMAGE} AS uv
 
+# Build on the target architecture. Keep compilers, source archives and the download
+# client out of the final image. Emit versioned packages so dpkg and image scans
+# can identify both upstream components, including the library CPython actually loads.
+FROM ${PYTHON_IMAGE} AS native
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential ca-certificates cmake curl libleptonica-dev pkg-config zlib1g-dev
+COPY services/backend/build-native.sh /build-native.sh
+RUN bash /build-native.sh
+
 # Static admin assets are architecture independent, so build them natively.
 FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS admin
 WORKDIR /src
@@ -39,12 +48,19 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
     UV_PYTHON_DOWNLOADS=never
-# Include security updates released since the pinned base image was built.
+# Remove the optional Python NIS extension and its RPC/Kerberos dependency chain.
+# OCR only accepts already downloaded page images and needs no URL or archive reader.
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends \
+    && rm -f /usr/local/lib/python3.12/lib-dynload/nis.*.so \
+    && apt-get purge -y libnsl2 libtirpc3 libtirpc-common libgssapi-krb5-2 \
+       libkrb5-3 libkrb5support0 libk5crypto3 \
     && apt-get install -y --no-install-recommends \
-       ca-certificates tesseract-ocr tesseract-ocr-eng tesseract-ocr-hin sqlite3 \
+       ca-certificates liblept5 libgomp1 libstdc++6 zlib1g \
+       tesseract-ocr-eng tesseract-ocr-hin tesseract-ocr-osd \
     && rm -rf /var/lib/apt/lists/*
+RUN --mount=type=bind,from=native,source=/packages,target=/packages \
+    dpkg -i /packages/*.deb && apt-get check && ldconfig
 COPY --from=uv /uv /usr/local/bin/uv
 
 WORKDIR /app
@@ -73,6 +89,7 @@ ENV PATH=/app/.venv/bin:$PATH \
     EMBEDDING_MODEL_DIR=/opt/models/bge-small-en-v1.5 \
     SELLER_STATIC_DIR=/opt/seller \
     ADMIN_STATIC_DIR=/opt/admin \
+    TESSDATA_PREFIX=/usr/share/tesseract-ocr/5/tessdata \
     OCR_LANGUAGES=eng+hin
 
 EXPOSE 8000

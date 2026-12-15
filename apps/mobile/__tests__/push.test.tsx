@@ -10,7 +10,7 @@ import {
   registerForJobNotifications,
   revokeJobNotifications,
 } from '../src/notifications';
-import { loadJob, savePushPreference, updateJob } from '../src/storage';
+import { loadJob, loadPushPreference, savePushPreference, updateJob } from '../src/storage';
 import {
   JOB_ID,
   JOB_TOKEN,
@@ -54,6 +54,87 @@ it('supports GMS emulators and configures the channel before requesting Android 
   });
   expect(await readPushState()).toBe('registered');
   expect(JSON.stringify([...secureStore().values()])).not.toContain(notificationState().token.data);
+});
+
+function androidPermission(canAskAgain: boolean) {
+  jest.replaceProperty(Platform, 'OS', 'android');
+  jest.spyOn(Platform, 'Version', 'get').mockReturnValue(34);
+  return {
+    status: 'denied',
+    canAskAgain,
+    granted: false,
+    expires: 'never',
+  } as Notifications.NotificationPermissionsStatus;
+}
+
+it('handles the Android 14 first-install denied but requestable state only after opt-in', async () => {
+  const api = installApi();
+  const initial = androidPermission(true);
+  jest
+    .mocked(Notifications.getPermissionsAsync)
+    .mockResolvedValueOnce(initial)
+    .mockResolvedValueOnce(initial);
+  expect(await readPushState()).toBe('undetermined');
+  expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+  expect(Notifications.getDevicePushTokenAsync).not.toHaveBeenCalled();
+  expect(await registerForJobNotifications(api, JOB_ID, JOB_TOKEN, { prompt: true })).toBe(
+    'registered',
+  );
+  expect(Notifications.requestPermissionsAsync).toHaveBeenCalledTimes(1);
+  expect(api.registerNotification).toHaveBeenCalledTimes(1);
+});
+
+it('never re-prompts in the background or when Android has blocked the permission', async () => {
+  const api = installApi();
+  jest.mocked(Notifications.getPermissionsAsync).mockResolvedValueOnce(androidPermission(true));
+  expect(await registerForJobNotifications(api, JOB_ID, JOB_TOKEN, { prompt: false })).toBe(
+    'denied',
+  );
+  const blocked = {
+    status: 'denied',
+    canAskAgain: false,
+    granted: false,
+    expires: 'never',
+  } as Notifications.NotificationPermissionsStatus;
+  jest
+    .mocked(Notifications.getPermissionsAsync)
+    .mockResolvedValueOnce(blocked)
+    .mockResolvedValueOnce(blocked);
+  expect(await readPushState()).toBe('denied');
+  expect(await registerForJobNotifications(api, JOB_ID, JOB_TOKEN, { prompt: true })).toBe(
+    'denied',
+  );
+  expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+  expect(Notifications.getDevicePushTokenAsync).not.toHaveBeenCalled();
+});
+
+it('keeps alerts off when the user declines the Android system dialog', async () => {
+  const api = installApi();
+  jest.mocked(Notifications.getPermissionsAsync).mockResolvedValueOnce(androidPermission(true));
+  notificationState().requestResult = 'denied';
+  expect(await enableNotifications(api)).toBe('denied');
+  expect(await loadPushPreference()).toBe(false);
+  expect(await registerForJobNotifications(api, JOB_ID, JOB_TOKEN, { prompt: true })).toBe(
+    'denied',
+  );
+  expect(Notifications.requestPermissionsAsync).toHaveBeenCalledTimes(1);
+  expect(Notifications.getDevicePushTokenAsync).not.toHaveBeenCalled();
+});
+
+it('starts Android alerts unchecked until this seller chooses alerts', async () => {
+  androidPermission(true);
+  const api = installApi();
+  api.search.mockResolvedValue(searchResponse(50, true));
+  api.job.mockResolvedValue(jobState('processing', 10, 1));
+  await renderRouter('./app', { initialUrl: '/preferences?q=test' });
+  expect((await screen.findByTestId('notify-when-ready')).props.accessibilityState.checked).toBe(
+    false,
+  );
+  await fireEvent.press(screen.getByTestId('prefs-submit'));
+  await screen.findByTestId('progress-title');
+  expect((await loadJob(JOB_ID))?.notificationsDisabled).toBe(true);
+  expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+  expect(api.registerNotification).not.toHaveBeenCalled();
 });
 
 it('respects a blocked Android channel even when app-level permission is granted', async () => {

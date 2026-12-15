@@ -90,7 +90,11 @@ function unwrap<T>(result: { data?: T; error?: unknown; response: Response }): T
 export function createApi(options: ClientOptions) {
   const timeoutMs = options.timeoutMs ?? 15000;
   const baseFetch = options.fetch ?? globalThis.fetch.bind(globalThis);
-  const timedFetch: typeof fetch = async (input, init) => {
+  const timedFetch = async (
+    input: Parameters<typeof fetch>[0],
+    init?: RequestInit,
+    browseOnly = false,
+  ): Promise<Response> => {
     const controller = new AbortController();
     const url = typeof input === 'string' ? input : 'url' in input ? input.url : input.href;
     const timeout = /\/analysis-jobs\/[^/]+\/rank(?:[?#]|$)/.test(url)
@@ -103,7 +107,22 @@ export function createApi(options: ClientOptions) {
     else signal?.addEventListener('abort', abort, { once: true });
     const timer = setTimeout(abort, timeout);
     try {
-      return await baseFetch(input, { ...init, signal: controller.signal });
+      const method =
+        init?.method ?? (typeof input === 'object' && 'method' in input ? input.method : 'GET');
+      // One retry for a dropped connection, within the original deadline. The
+      // read-only search is a POST, so its request body needs a fresh stream.
+      let retry: typeof input | undefined;
+      if (method === 'GET' || method === 'HEAD') retry = input;
+      if (browseOnly && typeof input === 'object' && 'clone' in input) retry = input.clone();
+      const requestInit = { ...init, signal: controller.signal };
+      try {
+        return await baseFetch(input, requestInit);
+      } catch (error) {
+        if (!retry || controller.signal.aborted || !(error instanceof TypeError)) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        if (controller.signal.aborted) throw error;
+        return await baseFetch(retry, requestInit);
+      }
     } catch (error) {
       throw new ApiClientError(0, {
         code: controller.signal.aborted ? 'timeout' : 'network_error',
@@ -184,6 +203,9 @@ export function createApi(options: ClientOptions) {
       return unwrap(
         await client.POST('/v1/search', {
           body,
+          ...(body.start_analysis === false && !idempotencyKey
+            ? { fetch: (input: Request) => timedFetch(input, undefined, true) }
+            : {}),
           params: { header: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {} },
         }),
       );

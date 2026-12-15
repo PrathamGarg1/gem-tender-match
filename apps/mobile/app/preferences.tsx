@@ -72,8 +72,7 @@ export default function Preferences() {
     if (alertsAvailable) {
       void loadPushPreference()
         .then((preference) => {
-          if (active && !changedAlerts.current)
-            setAlerts(preference ?? (Platform.OS !== 'android' || Number(Platform.Version) >= 33));
+          if (active && !changedAlerts.current) setAlerts(preference ?? Platform.OS !== 'android');
         })
         .catch(() => undefined);
     }
@@ -350,6 +349,7 @@ export default function Preferences() {
               <Switch
                 testID="notify-when-ready"
                 accessibilityLabel="Notify me when checks are ready"
+                accessibilityState={{ checked: alerts }}
                 value={alerts}
                 disabled={busy}
                 onValueChange={(value) => {

@@ -145,7 +145,7 @@ jobs:
           make cdk-synth ENV_NAME=prod
           make cdk-synth ENV_NAME=dev
       - name: Instance, local and CI scripts
-        run: shellcheck -x infra/cdk/instance/*.sh scripts/deploy/*.sh scripts/local/*.sh scripts/ci/*.sh
+        run: shellcheck -x infra/cdk/instance/*.sh scripts/deploy/*.sh scripts/local/*.sh scripts/ci/*.sh services/backend/build-native.sh
 
   image:
     strategy:
@@ -157,7 +157,7 @@ jobs:
           - runner: ubuntu-24.04-arm
             arch: arm64
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3

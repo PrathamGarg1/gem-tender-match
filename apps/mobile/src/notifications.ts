@@ -107,11 +107,21 @@ async function permission(prompt: boolean) {
     });
     if (channel?.importance === Notifications.AndroidImportance.NONE) return 'denied';
   }
-  let { status } = await Notifications.getPermissionsAsync();
-  if (status === 'undetermined' && prompt) {
-    ({ status } = await Notifications.requestPermissionsAsync());
-  }
-  return status;
+  const current = await Notifications.getPermissionsAsync();
+  // On a fresh Android 13+ install, notifications are disabled until the first
+  // system prompt. Expo can report "denied" with canAskAgain=true in that state.
+  const mayRequest =
+    current.status === 'undetermined' ||
+    (Platform.OS === 'android' &&
+      Number(Platform.Version) >= 33 &&
+      current.status === 'denied' &&
+      current.canAskAgain === true);
+  if (!mayRequest) return current.status;
+  if (!prompt) return 'undetermined';
+  const result = await Notifications.requestPermissionsAsync();
+  // A declined prompt must not be repeated automatically on the next shortlist.
+  if (Platform.OS === 'android' && result.status === 'denied') await savePushPreference(false);
+  return result.status;
 }
 
 export async function readPushState(): Promise<PushState> {

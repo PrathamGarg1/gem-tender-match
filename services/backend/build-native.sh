@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Runs only in the native Docker build stage. Update source and digest together.
+set -euo pipefail
+umask 022
+arch=$(dpkg --print-architecture)
+multiarch=$(dpkg-architecture -qDEB_HOST_MULTIARCH)
+case "$arch" in arm64|amd64) ;; *) exit 2 ;; esac
+mkdir -p /packages /build
+cd /build
+
+fetch() {
+  local url=$1 digest=$2 dir=$3
+  curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+    --retry 4 --max-time 150 "$url" -o "$dir.tar.gz"
+  echo "$digest  $dir.tar.gz" | sha256sum -c -
+  mkdir "$dir"
+  tar --extract --gzip --file="$dir.tar.gz" --directory="$dir" --strip-components=1 --no-same-owner
+  printf 'Upstream: %s\nSHA256: %s\n' "$url" "$digest" > "$dir/source.txt"
+}
+
+package() {
+  local name=$1 source=$2 version=$3 depends=$4 doc
+  doc="/build/$name/usr/share/doc/$name"
+  install -d "$doc" "/build/$name/DEBIAN"
+  install -m 0644 "/build/$source-source/source.txt" "$doc/"
+  cat > "/build/$name/DEBIAN/control" <<EOF
+Package: $name
+Source: $source
+Version: $version-0+onbusiness1
+Architecture: $arch
+Maintainer: OnBusiness Tenders <root@localhost>
+Depends: $depends
+Description: OnBusiness runtime build of $source $version
+EOF
+  if [[ $name == libsqlite3-0 ]]; then
+    echo 'Multi-Arch: same' >> "/build/$name/DEBIAN/control"
+  fi
+  dpkg-deb --build --root-owner-group "/build/$name" "/packages/$name.deb"
+}
+
+# The upstream SQLite download page also publishes SHA3-256 for this archive.
+fetch https://sqlite.org/2026/sqlite-autoconf-3550000.tar.gz \
+  1d9c4569215c99f8e8e1c4a8aa405a89105de45bb1ce010a6bfba9dfa74049e8 sqlite3-source
+fetch https://codeload.github.com/tesseract-ocr/tesseract/tar.gz/refs/tags/5.5.5 \
+  b02cf6f37cfc95be5bf7e4b2d39e51997b1ac41f7beb4e2bd16777bb67561c79 tesseract-source
+
+hardening=(-O2 -D_FORTIFY_SOURCE=2 -fstack-protector-strong '-Wl,-z,relro,-z,now')
+lib="/build/libsqlite3-0/usr/lib/$multiarch"
+install -d "$lib" /build/sqlite3/usr/bin
+cc "${hardening[@]}" -fPIC -shared -Wl,-soname,libsqlite3.so.0 \
+  -DSQLITE_THREADSAFE=1 -DSQLITE_ENABLE_COLUMN_METADATA -DSQLITE_ENABLE_DBSTAT_VTAB \
+  -DSQLITE_ENABLE_FTS3 -DSQLITE_ENABLE_FTS3_PARENTHESIS -DSQLITE_ENABLE_FTS4 \
+  -DSQLITE_ENABLE_FTS5 -DSQLITE_ENABLE_MATH_FUNCTIONS -DSQLITE_ENABLE_RTREE \
+  -DSQLITE_ENABLE_SESSION -DSQLITE_ENABLE_PREUPDATE_HOOK -DSQLITE_ENABLE_STMTVTAB \
+  -DSQLITE_ENABLE_UNLOCK_NOTIFY -DHAVE_USLEEP=1 -DHAVE_FDATASYNC=1 \
+  sqlite3-source/sqlite3.c -o "$lib/libsqlite3.so.0" -pthread -ldl -lm
+cc "${hardening[@]}" -fPIE -pie -DSQLITE_HAVE_ZLIB=1 -Isqlite3-source \
+  sqlite3-source/shell.c -o /build/sqlite3/usr/bin/sqlite3 -L"$lib" -l:libsqlite3.so.0 -lz -ldl -lm -pthread
+LD_LIBRARY_PATH="$lib" /build/sqlite3/usr/bin/sqlite3 :memory: \
+  "CREATE VIRTUAL TABLE probe USING fts5(title); SELECT sqlite_version();" | grep -Fx 3.55.0
+package libsqlite3-0 sqlite3 3.55.0 libc6
+package sqlite3 sqlite3 3.55.0 'libc6, zlib1g, libsqlite3-0 (= 3.55.0-0+onbusiness1)'
+
+# Keep OSD and TIFF for scanned pages. No network access, archives, GUI or training tools.
+cmake -S tesseract-source -B ocr -DCMAKE_BUILD_TYPE=Release -DENABLE_NATIVE=OFF \
+  -DCMAKE_EXE_LINKER_FLAGS="-Wl,-z,relro,-z,now" -DCMAKE_CXX_FLAGS="-fstack-protector-strong -D_FORTIFY_SOURCE=2" \
+  -DBUILD_SHARED_LIBS=OFF -DBUILD_TRAINING_TOOLS=OFF -DBUILD_TESTS=OFF \
+  -DDISABLE_CURL=ON -DDISABLE_ARCHIVE=ON -DGRAPHICS_DISABLED=ON -DOPENMP_BUILD=ON
+cmake --build ocr --target tesseract --parallel 3
+dest=/build/tesseract-ocr/usr
+install -D -s ocr/bin/tesseract "$dest/bin/tesseract"
+install -D -m 0644 tesseract-source/LICENSE "$dest/share/doc/tesseract-ocr/copyright"
+install -d "$dest/share/tesseract-ocr/5/tessdata"
+cp -r tesseract-source/tessdata/{configs,tessconfigs} "$dest/share/tesseract-ocr/5/tessdata/"
+"$dest/bin/tesseract" --version
+package tesseract-ocr tesseract 5.5.5 'libc6, libstdc++6, libgcc-s1, libgomp1, liblept5, libtiff6, tesseract-ocr-eng, tesseract-ocr-osd'

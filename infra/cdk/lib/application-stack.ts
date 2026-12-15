@@ -390,6 +390,22 @@ export class ApplicationStack extends Stack {
         resources: n.snsApplications.map((a) => sns('endpoint', a.platform, a.name, '/*')),
       }),
     );
+    // In SNS, mobile endpoint operations including Publish can be authorized against
+    // the parent application. Scope this to the single deployed Android application.
+    role.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'PushAndroidEndpointMaintenance',
+        actions: [
+          'sns:DeleteEndpoint',
+          'sns:GetEndpointAttributes',
+          'sns:Publish',
+          'sns:SetEndpointAttributes',
+        ],
+        resources: n.snsApplications
+          .filter((a) => a.platform === 'GCM')
+          .map((a) => sns('app', a.platform, a.name)),
+      }),
+    );
     // Explicit statements on the role: grant helpers would write this role into the stateful
     // stack's resource policies and create a cross-stack cycle.
     role.addToPolicy(

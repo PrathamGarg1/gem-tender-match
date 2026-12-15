@@ -32,7 +32,9 @@ function build(c: DeploymentConfig) {
   };
 }
 
-function statements(template: Template): { Action: string | string[]; Resource: unknown }[] {
+function statements(
+  template: Template,
+): { Sid?: string; Action: string | string[]; Resource: unknown }[] {
   const policies = template.findResources('AWS::IAM::Policy');
   return Object.values(policies).flatMap(
     (p) =>
@@ -278,6 +280,16 @@ describe('production', () => {
       'app/APNS_SANDBOX/onbusiness-gem-prod-ios-sandbox',
     );
     expect(JSON.stringify(create?.Resource)).toContain('app/APNS/onbusiness-gem-prod-ios');
+    const maintenance = all.find((s) => s.Sid === 'PushAndroidEndpointMaintenance');
+    expect(maintenance?.Action).toEqual([
+      'sns:DeleteEndpoint',
+      'sns:GetEndpointAttributes',
+      'sns:Publish',
+      'sns:SetEndpointAttributes',
+    ]);
+    expect(maintenance?.Resource).toMatch(
+      /^arn:aws:sns:ap-south-1:\d+:app\/GCM\/onbusiness-gem-prod-android$/,
+    );
     const publish = all.find((s) => asList(s.Action).includes('sns:Publish'));
     expect(JSON.stringify(publish?.Resource)).toContain(
       'endpoint/GCM/onbusiness-gem-prod-android/*',
