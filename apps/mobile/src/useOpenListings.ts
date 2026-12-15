@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
-import { useNetInfo } from '@react-native-community/netinfo';
 import { openListings } from '@onbusiness/api-client';
 import { useApi } from './api';
+import { useOffline } from './useOffline';
 
 /** Revalidate the visible list without starting a PDF job or resending a query on every tick. */
 export function useOpenListings<T extends { end_at: string | null; is_open?: boolean }>(
@@ -13,7 +13,8 @@ export function useOpenListings<T extends { end_at: string | null; is_open?: boo
   refresh: () => Promise<void>,
 ) {
   const api = useApi();
-  const connected = useNetInfo().isConnected !== false;
+  const offline = useOffline();
+  const connected = !offline;
   const latest = useRef({ rows, version, busy, refresh });
   useEffect(() => {
     latest.current = { rows, version, busy, refresh };
@@ -79,5 +80,5 @@ export function useOpenListings<T extends { end_at: string | null; is_open?: boo
       return () => clearTimeout(timer);
     }, [connected, nextClose]),
   );
-  return items;
+  return { items, offline };
 }

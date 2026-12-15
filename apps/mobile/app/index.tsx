@@ -92,7 +92,12 @@ export default function Home() {
     [api, order],
   );
   const refreshFeed = useCallback(() => load('refresh'), [load]);
-  const openItems = useOpenListings(items, version, phase !== 'idle', refreshFeed);
+  const { items: openItems, offline } = useOpenListings(
+    items,
+    version,
+    phase !== 'idle',
+    refreshFeed,
+  );
 
   useEffect(() => {
     void load('loading');
@@ -309,7 +314,7 @@ export default function Home() {
         </View>
       </View>
       <View style={{ padding: spacing.md, gap: 12 }}>
-        <OfflineBanner />
+        {offline && <OfflineBanner />}
         {resumable ? (
           <Pressable
             accessibilityRole="button"

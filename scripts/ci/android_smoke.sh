@@ -25,7 +25,18 @@ keytool -genkeypair -alias "$ANDROID_UPLOAD_KEY_ALIAS" -keystore "$ANDROID_UPLOA
   -storepass:env ANDROID_UPLOAD_KEYSTORE_PASSWORD -keypass:env ANDROID_UPLOAD_KEYSTORE_PASSWORD \
   -dname "CN=Ephemeral CI" -keyalg RSA -keysize 2048 -validity 2
 export GRADLE_OPTS="-Dorg.gradle.workers.max=2 -Dorg.gradle.jvmargs=-Xmx5g -Dorg.gradle.project.reactNativeArchitectures=x86_64,arm64-v8a"
-bash scripts/local/android_release_build.sh
+# Only retry dependency resolution on the disposable runner. Compilation,
+# signing, installation and screen assertion failures must fail the job.
+for attempt in 1 2 3; do
+  if bash scripts/local/android_release_build.sh 2>&1 | tee "$RUNNER_TEMP/android-build.log"; then
+    break
+  fi
+  if [[ $attempt == 3 ]] || ! grep -Eq 'could not resolve plugin artifact|Could not (GET|HEAD) .https://|Could not download .*\.jar' "$RUNNER_TEMP/android-build.log"; then
+    exit 1
+  fi
+  echo "Gradle dependency lookup failed. Retrying the same pinned build."
+  sleep "$((attempt * 15))"
+done
 apk="apps/mobile/android/app/build/outputs/apk/release/app-release.apk"
 unzip -Z1 "$apk" > "$RUNNER_TEMP/apk-files"
 grep -q '^lib/arm64-v8a/' "$RUNNER_TEMP/apk-files"

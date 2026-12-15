@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshControl, FlatList, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useNetInfo } from '@react-native-community/netinfo';
 import { ApiClientError, type SearchResponse } from '@onbusiness/api-client';
 import { friendlyError } from '@onbusiness/shared-types';
 import { useApi } from '../src/api';
@@ -17,7 +16,6 @@ import { useOpenListings } from '../src/useOpenListings';
 
 export default function Results() {
   const api = useApi();
-  const offline = useNetInfo().isConnected === false;
   const router = useRouter();
   const { colors, spacing } = useTheme();
   const params = useLocalSearchParams<{ q?: string }>();
@@ -64,7 +62,7 @@ export default function Results() {
 
   const openTender = useCallback((bid: string) => router.push(tenderHref(bid)), [router]);
   const refreshResults = useCallback(() => run(false), [run]);
-  const candidates = useOpenListings(
+  const { items: candidates, offline } = useOpenListings(
     result?.candidates ?? [],
     result?.catalog_version ?? null,
     loading || !valid,
@@ -108,7 +106,7 @@ export default function Results() {
                   ' ranked by title and category'}
               </AppText>
             ) : null}
-            <OfflineBanner />
+            {offline && <OfflineBanner />}
             {error ? (
               <Banner
                 tone="danger"
