@@ -2,7 +2,7 @@
 
 ## Deployment verified on 15 December 2026
 
-The [seller web app](https://api.mobile.onbusiness.in/), [catalog dashboard](https://api.mobile.onbusiness.in/admin/) and [signed Android APK](https://api.mobile.onbusiness.in/downloads/onbusiness-tenders.apk) are live on AWS. The deployed backend is `8ea7525`. Android 1.1.0 (2026121502) was built from `5e64864`. The subsequent patch changed only backend parsing and tests. Google Play accepted the bundle for internal testing. Public Play availability, Apple distribution and phone push delivery each require separate verification.
+The [seller web app](https://api.mobile.onbusiness.in/), [catalog dashboard](https://api.mobile.onbusiness.in/admin/) and [signed Android APK](https://api.mobile.onbusiness.in/downloads/onbusiness-tenders.apk) are live on AWS. The deployed backend is `8ea7525`. Android 1.1.0 (2026121502) was built from `5e64864`. The subsequent patch changed only backend parsing and tests. Google Play accepted the bundle for internal testing. The same version was submitted for India-only closed testing. Public Play availability, Apple distribution and phone push delivery each require separate verification.
 
 | Area | Evidence from the release |
 | --- | --- |
@@ -48,7 +48,7 @@ The [branch checks](https://github.com/PrathamGarg1/gem-tender-match/actions?que
 
 - Python runs unit and integration tests with Tesseract, a pinned embedding model and Litestream. TypeScript builds the shared packages, runs both end-to-end tests including the generated API client, then checks the browser journeys.
 - The image jobs build on amd64 and the production arm64 architecture. Each container runs without external networking and checks API startup, readiness before a catalog exists, worker status, admin assets, OCR languages and an actual local query embedding.
-- Pushes also build Android and iOS for virtual phones with an offline API address. Android uses a temporary signing key, verifies both APK and AAB signatures, then opens home and a settings deep link. The iOS simulator checks the rendered search screen. Neither job uses production credentials or uploads binaries. The store signing, real API and push checks below remain separate.
+- Pushes also build Android and iOS for virtual phones with an offline API address. Android uses a temporary signing key, verifies both APK and AAB signatures, then opens home and a settings deep link. The test checks the foreground window and a fresh UI dump for each screen. Before installation, a specific Android Launcher3 unresponsive dialog allows one restart of the launcher. Repeated hangs and app failures fail the job. The iOS simulator checks the rendered search screen. Neither virtual phone job uses production credentials or uploads binaries. The store signing, real API and push checks below remain separate.
 
 ## Before the next rollout
 

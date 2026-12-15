@@ -89,11 +89,27 @@ timeout 15 adb shell input keyevent KEYCODE_WAKEUP
 timeout 15 adb shell input keyevent 82
 wait_for_screen() {
   local app="$1" expected="$2" until_time=$((SECONDS + 90))
-  local xml="$RUNNER_TEMP/layout.xml"
+  local xml="$RUNNER_TEMP/layout.xml" focus restarted=0
   while (( SECONDS < until_time )); do
     kill -0 "$emulator_pid"
+    focus="$(timeout 8 adb shell dumpsys window | grep -F 'mCurrentFocus=' || true)"
+    # On a fresh API 35 runner, Launcher3 can hang before the APK is installed.
+    # Only recover that exact system dialog once. Never retry a crash in our app.
+    if [[ "$app" == com.android.launcher3 && -z "$expected" && "$restarted" == 0 &&
+      "$focus" == *"Application Not Responding: com.android.launcher3}"* ]]; then
+      echo "Launcher3 did not respond during boot. Restarting it once before installation."
+      restarted=1
+      timeout 15 adb shell am force-stop com.android.launcher3
+      timeout 30 adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME
+      continue
+    fi
+    if [[ "$focus" == *"Application Not Responding:"* || "$focus" == *"Application Error:"* ]]; then
+      echo "Android reported a failure while waiting for $app"
+      return 1
+    fi
     # Stream each dump directly. A failed dump must never reuse a previous screen.
-    if timeout 15 adb exec-out uiautomator dump /dev/tty > "$xml" &&
+    if [[ "$focus" == *" $app/"* ]] &&
+      timeout 15 adb exec-out uiautomator dump /dev/tty > "$xml" &&
       grep -Fq '</hierarchy>' "$xml" &&
       grep -Fq "package=\"$app\"" "$xml" &&
       { [[ -z "$expected" ]] || grep -Fqi "$expected" "$xml"; }; then
