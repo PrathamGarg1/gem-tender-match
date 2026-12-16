@@ -63,6 +63,24 @@ async def test_request_starts_are_paced() -> None:
     assert min(gaps) >= 0.04
 
 
+async def test_late_wakeup_does_not_compress_the_next_interval(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = 0.0
+    limiter = HostLimiter(
+        "other", rate_per_s=2.0, max_in_flight=4, breaker=CircuitBreaker(60), clock=lambda: now
+    )
+
+    async def late_sleep(delay: float) -> None:
+        nonlocal now
+        now += delay + 0.25
+
+    monkeypatch.setattr(asyncio, "sleep", late_sleep)
+    starts = []
+    for _ in range(3):
+        async with limiter.slot():
+            starts.append(now)
+    assert starts == [0.0, 0.75, 1.5]
+
+
 async def test_max_in_flight_is_enforced() -> None:
     limiter = HostLimiter("other", rate_per_s=1000.0, max_in_flight=2, breaker=CircuitBreaker(60))
     peak = 0

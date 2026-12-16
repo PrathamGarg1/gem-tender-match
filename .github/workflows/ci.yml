@@ -21,7 +21,10 @@ jobs:
         with:
           version: '0.9.x'
       - name: System packages (Tesseract eng+hin)
-        run: sudo apt-get update && sudo apt-get install -y tesseract-ocr tesseract-ocr-eng tesseract-ocr-hin
+        run: |
+          bash scripts/ci/ubuntu_sources.sh
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr tesseract-ocr-eng tesseract-ocr-hin
       - name: Cache embedding model
         uses: actions/cache@v4
         with:
@@ -88,6 +91,7 @@ jobs:
           make e2e
       - name: Seller and admin journeys on Chromium, Firefox and WebKit
         run: |
+          bash scripts/ci/ubuntu_sources.sh
           pnpm exec playwright install --with-deps chromium firefox webkit
           pnpm test:browser --browser chromium
           # Each engine starts with a fresh catalog and uses the same web build.
@@ -181,6 +185,7 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/codex/release-qa' && matrix.arch == 'arm64'
         run: |
           if ! command -v skopeo >/dev/null; then
+            bash scripts/ci/ubuntu_sources.sh
             sudo apt-get update
             sudo apt-get install -y skopeo
           fi

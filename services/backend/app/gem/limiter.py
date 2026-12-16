@@ -120,12 +120,12 @@ class HostLimiter:
     async def _pace(self) -> None:
         """Token bucket with capacity one: request starts are spaced by 1 / rate."""
         async with self._lock():
-            now = self.clock()
-            wait = self._next_start - now
+            # Late wake-ups must not release a burst of previously reserved slots.
+            # Only the start is serialized. The network requests may overlap.
+            while (wait := self._next_start - self.clock()) > 0:
+                await asyncio.sleep(wait)
             interval = 1.0 / self.rate_per_s if self.rate_per_s > 0 else 0.0
-            self._next_start = max(now, self._next_start) + interval
-        if wait > 0:
-            await asyncio.sleep(wait)
+            self._next_start = self.clock() + interval
 
 
 FAMILIES = ("bidplus.gem.gov.in", "fulfilment.gem.gov.in", "mkp.gem.gov.in", "other")

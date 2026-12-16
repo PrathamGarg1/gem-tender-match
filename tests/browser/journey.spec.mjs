@@ -306,6 +306,10 @@ for (const [width, height, mode] of [
     await page.goto('/');
     await page.getByTestId('supply-skip').click();
     await expect(button(page, /GEM\/2026/).first()).toBeVisible();
+    // Start the offline transition from a fully rendered catalog. The first
+    // tender can appear before the new product illustrations finish loading.
+    await page.waitForLoadState('networkidle');
+    await page.evaluate(() => Promise.all(Array.from(document.images, (image) => image.decode())));
     await shot(page, 'home-' + width);
     await context.setOffline(true);
     await expect(page.getByTestId('offline-banner')).toBeVisible();
