@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, Switch, View } from 'react-native';
+import { Image, KeyboardAvoidingView, Platform, ScrollView, Switch, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ApiClientError } from '@onbusiness/api-client';
@@ -197,7 +197,7 @@ export default function Preferences() {
         >
           <View style={{ gap: spacing.sm }}>
             <AppText variant="display" accessibilityRole="header">
-              {query ? 'Personalise your matches' : 'Business profile'}
+              {query ? 'Get important points' : 'Business profile'}
             </AppText>
             {query ? (
               <AppText variant="headline" tone="accent">
@@ -205,8 +205,8 @@ export default function Preferences() {
               </AppText>
             ) : null}
             <AppText variant="callout" tone="secondary">
-              {started ? 'Document checks have started. ' : ''}All answers are optional. Add what
-              matters to your business.
+              {started ? 'Document checks have started. ' : ''}All answers are optional. Confirm
+              below to start checking PDFs for technical disqualification risks.
             </AppText>
           </View>
           <Card style={{ gap: spacing.md }}>
@@ -215,9 +215,9 @@ export default function Preferences() {
             </AppText>
             <Field
               testID="capabilities-input"
-              label="What can you supply?"
-              help="Include capacity, installation or service limits."
-              placeholder="RO plants up to 2,000 LPH with installation"
+              label="What should we look for?"
+              help="Use your own words. Add capacity, specifications, certifications, a nearby city or your delivery radius to help rank relevant bids."
+              placeholder="Installation included within 80 km of Jaipur. I can supply 150 units a month."
               multiline
               maxLength={CAPABILITY_LIMIT}
               value={prefs.capabilities}
@@ -288,6 +288,16 @@ export default function Preferences() {
               inputMode="numeric"
               error={invalidEmd ? 'Use whole rupees from 0 to 10,00,00,00,000.' : undefined}
             />
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+              {['0', '25000', '50000', '100000'].map((n) => (
+                <Chip
+                  key={n}
+                  label={n === '0' ? 'No EMD' : 'Up to ₹' + Number(n).toLocaleString('en-IN')}
+                  selected={emd === n}
+                  onPress={() => setEmd(emd === n ? '' : n)}
+                />
+              ))}
+            </View>
             <TriChoice
               testID="startup"
               label="DPIIT-recognised startup?"
@@ -300,6 +310,9 @@ export default function Preferences() {
               value={prefs.mse}
               onChange={(v) => update({ mse: v })}
             />
+            <AppText variant="caption" tone="secondary">
+              MSE and startup exemptions depend on each tender. Check the requested proof.
+            </AppText>
             <AppButton
               kind="ghost"
               icon={advanced ? 'chevron-up' : 'chevron-down'}
@@ -343,11 +356,16 @@ export default function Preferences() {
           </AppText>
           {alertsAvailable ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
+              <Image
+                accessible={false}
+                source={require('../assets/supply/bell.webp')}
+                style={{ width: 44, height: 44 }}
+              />
               <View style={{ flex: 1, gap: spacing.xs }}>
                 <AppText variant="label">Notify me when checks are ready</AppText>
                 <AppText variant="caption" tone="secondary">
-                  Optional alerts use Firebase and Amazon SNS. Your search and answers stay out of
-                  the notification.
+                  You can leave the app. Tap the alert to compare your matches. Your search and
+                  answers stay private on the lock screen.
                 </AppText>
               </View>
               <Switch
@@ -367,7 +385,7 @@ export default function Preferences() {
           <AppButton
             testID="prefs-submit"
             icon={query ? 'sparkles-outline' : 'save-outline'}
-            label={query ? 'Show my best matches' : 'Save preferences'}
+            label={query ? 'Read PDFs and get important points' : 'Save preferences'}
             busy={busy}
             disabled={disabled}
             onPress={() => void submit()}

@@ -175,19 +175,35 @@ function queuePush<T>(operation: () => Promise<T>): Promise<T> {
 // Token acquisition also emits a token-change event on Android. An event handler must
 // use the supplied token directly, otherwise it creates a getToken -> event loop.
 let fetchingToken: Promise<string> | undefined;
-function nativeToken() {
-  if (fetchingToken) return fetchingToken;
-  let timer: ReturnType<typeof setTimeout>;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error('Device token timed out')), 15000);
-  });
-  fetchingToken = Promise.race([Notifications.getDevicePushTokenAsync(), timeout])
-    .then(({ data }) => {
+async function acquireToken() {
+  // Google Play Services can still be starting after a clean install. Retry the
+  // token read once, never the permission dialog, analysis, or delivery call.
+  for (let attempt = 0; ; attempt++) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Device token timed out')), 15000);
+      });
+      const { data } = await Promise.race([Notifications.getDevicePushTokenAsync(), timeout]);
       if (typeof data !== 'string' || !data) throw new Error('No native push token');
       return data;
-    })
-    .finally(() => {
+    } catch (error) {
+      if (
+        Platform.OS !== 'android' ||
+        attempt > 0 ||
+        !(error instanceof Error) ||
+        !/SERVICE_NOT_AVAILABLE|INTERNAL_SERVER_ERROR|Device token timed out/i.test(error.message)
+      )
+        throw error;
+    } finally {
       clearTimeout(timer);
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, 1200));
+  }
+}
+function nativeToken() {
+  if (!fetchingToken)
+    fetchingToken = acquireToken().finally(() => {
       fetchingToken = undefined;
     });
   return fetchingToken;

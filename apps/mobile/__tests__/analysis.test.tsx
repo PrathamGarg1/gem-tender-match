@@ -232,12 +232,12 @@ describe('analysis progress and adaptive expansion', () => {
     await waitFor(() => expect(api.job.mock.calls.length).toBe(before + 1));
   });
 
-  it('keeps going through an offline period with backoff', async () => {
+  it.each(['network_error', 'timeout'])('recovers after %s with backoff', async (code) => {
     const api = installApi();
     await storeJob();
     api.job
       .mockResolvedValueOnce(jobState('processing', 10, 1))
-      .mockRejectedValueOnce(apiError(0, 'network_error', true))
+      .mockRejectedValueOnce(apiError(0, code, true))
       .mockResolvedValue(jobState('processing', 10, 5));
     await renderRouter('./app', { initialUrl: `/analysis/${JOB_ID}` });
     await screen.findByTestId('progress-title');
@@ -246,6 +246,17 @@ describe('analysis progress and adaptive expansion', () => {
     await advance(4000);
     await waitFor(() => expect(screen.queryByTestId('analysis-offline')).toBeNull());
     expect(screen.getByLabelText('5 of 10 tenders checked')).toBeTruthy();
+  });
+
+  it('offers manual retry if the status read times out twice', async () => {
+    const api = installApi();
+    await storeJob();
+    api.job.mockRejectedValue(apiError(0, 'timeout', true));
+    await renderRouter('./app', { initialUrl: `/analysis/${JOB_ID}` });
+    await screen.findByTestId('analysis-offline');
+    await advance(4000);
+    expect(await screen.findByTestId('analysis-error')).toBeTruthy();
+    expect(api.rank).not.toHaveBeenCalled();
   });
 
   it('explains a lost job token without calling the API', async () => {

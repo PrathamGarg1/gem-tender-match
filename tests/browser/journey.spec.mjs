@@ -84,7 +84,7 @@ test('Admin publishes a fresh catalog, checks pagination, search and run history
   await shot(page, 'admin-compact-history');
 });
 
-test('Seller searches, checks documents while answering, gets five matches and verifies evidence', async ({
+test('Seller searches, answers before checking documents, gets five matches and verifies evidence', async ({
   page,
 }) => {
   const searches = [],
@@ -94,6 +94,7 @@ test('Seller searches, checks documents while answering, gets five matches and v
     if (req.url().endsWith('/rank')) ranks.push(req.postDataJSON());
   });
   await page.goto('/');
+  await page.getByTestId('supply-skip').click();
   await expect(page.getByTestId('catalog-time')).toBeVisible();
   await expect(button(page, /GEM\/2026/).first()).toBeVisible();
   await shot(page, 'seller-home');
@@ -109,9 +110,9 @@ test('Seller searches, checks documents while answering, gets five matches and v
   await expect(page.getByTestId('not-read')).toBeVisible();
   await page.goBack();
   await page.getByTestId('find-best').click();
-  await expect(page.getByText(/Document checks have started/)).toBeVisible();
+  await expect(page.getByText(/Confirm below to start checking PDFs/)).toBeVisible();
   expect(ranks).toHaveLength(0);
-  expect(searches.filter((s) => s.start_analysis)).toHaveLength(1);
+  expect(searches.filter((s) => s.start_analysis)).toHaveLength(0);
   await page.getByTestId('capabilities-input').fill('RO plants up to 2000 LPH with installation');
   await button(page, 'Show all states and union territories').click();
   await page.getByTestId('state-search').fill('Mahar');
@@ -162,6 +163,52 @@ test('Seller searches, checks documents while answering, gets five matches and v
   await expect(page.getByTestId('search-input')).toBeVisible();
   await expect(page.getByTestId('resume-banner')).toHaveCount(0);
   await expect(button(page, /Search again/)).toHaveCount(0);
+});
+
+test('Seller adds an unlisted product and reviews exemptions before any PDF job', async ({
+  page,
+}) => {
+  const requests = [];
+  page.on('request', (r) => {
+    if (r.url().endsWith('/v1/search')) requests.push(r.postDataJSON());
+  });
+  await page.goto('/');
+  const tap = async (id) => page.getByTestId(id).click();
+  await expect(page.getByText('What do you supply?', { exact: true })).toBeVisible();
+  await button(page, 'Solar lights').click();
+  await button(page, 'RO plants').click();
+  await shot(page, 'supply-picks');
+  await page.getByTestId('supply-name').fill('3D printing');
+  await expect(page.getByText('3D Printing Service', { exact: true })).toBeVisible();
+  const query = 'Drip irrigation tubing 16 mm';
+  await page.getByTestId('supply-name').fill(query);
+  await shot(page, 'supply-custom');
+  await tap('custom-add');
+  await tap('supply-next');
+  await button(page, 'Gujarat').click();
+  await page.getByTestId('supply-location').fill('raja');
+  await button(page, 'Rajasthan').click();
+  await shot(page, 'supply-states');
+  await tap('supply-next');
+  await tap('supply-2-0');
+  await shot(page, 'supply-mse');
+  await tap('supply-next');
+  await tap('supply-3-2');
+  await shot(page, 'supply-startup');
+  await tap('supply-next');
+  await expect(page.getByTestId('edit-supplies')).toBeVisible();
+  expect(requests).toEqual([]);
+  await shot(page, 'supply-home');
+  await button(page, query).click();
+  await expect(page.getByTestId('results-count')).toBeVisible();
+  expect(requests).toEqual([{ query, limit: 50, start_analysis: false }]);
+  await tap('find-best');
+  await expect(page.getByTestId('mse-Yes')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByTestId('startup-Not sure')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByText('Gujarat', { exact: true })).toBeAttached();
+  await expect(page.getByText('Rajasthan', { exact: true })).toBeAttached();
+  await shot(page, 'supply-before');
+  expect(requests.length).toBe(1);
 });
 
 test('Settings offer the existing Android package only when its app link and file exist', async ({
@@ -257,6 +304,7 @@ for (const [width, height, mode] of [
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ colorScheme: mode });
     await page.goto('/');
+    await page.getByTestId('supply-skip').click();
     await expect(button(page, /GEM\/2026/).first()).toBeVisible();
     await shot(page, 'home-' + width);
     await context.setOffline(true);

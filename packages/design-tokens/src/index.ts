@@ -215,3 +215,49 @@ export const textPairs: ReadonlyArray<[keyof ColorTokens, keyof ColorTokens]> = 
   ['caution', 'surface'],
   ['disabledText', 'disabledSurface'],
 ];
+
+// Seller app palette and illustration backgrounds.
+export const sellerLight: ColorTokens = {
+  ...colorsFor('light'),
+  background: '#FFFEFA',
+  textPrimary: '#141713',
+  textSecondary: '#515B53',
+  primary: '#0D7541',
+  primaryPressed: '#095631',
+  primarySubtle: '#E2F5E7',
+  onPrimarySubtle: '#07502D',
+  brand: '#10382C',
+  brandTint: '#265640',
+  onBrandMuted: '#D4EADC',
+  border: '#E1E7DF',
+  focusRing: '#117341',
+};
+export const sellerDark: ColorTokens = {
+  ...colorsFor('dark'),
+  background: '#121814',
+  surface: '#1D251F',
+  surfaceSunken: '#0D140F',
+  surfaceRaised: '#222D25',
+  primary: '#88E4AC',
+  primaryPressed: '#AFF4C7',
+  onPrimary: '#112C1B',
+  primarySubtle: '#1E432D',
+  onPrimarySubtle: '#D2FADB',
+  brand: '#0D291D',
+  brandTint: '#1A4734',
+  onBrandMuted: '#CEE9DA',
+  border: '#37433D',
+};
+export const productColors = {
+  mint: '#daefd6',
+  peach: '#ffdebf',
+  sky: '#d6e5f8',
+  sun: '#fae6a4',
+  lilac: '#e9dcfa',
+  melon: '#ffd5cc',
+  custom: '#daf1e1',
+  selected: '#0B8248',
+  customInk: '#166943',
+  certificate: '#FFE6A8',
+  startup: '#D6EFDB',
+} as const;

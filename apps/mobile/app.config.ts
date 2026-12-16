@@ -3,8 +3,8 @@ import type { ConfigContext, ExpoConfig } from 'expo/config';
 type AppEnv = 'development' | 'preview' | 'production';
 
 const APP_ENV = (process.env.APP_ENV ?? 'development') as AppEnv;
-const VERSION = process.env.APP_VERSION ?? '1.1.1';
-const ANDROID_VERSION_CODE = Number(process.env.ANDROID_VERSION_CODE ?? '2026121503');
+const VERSION = process.env.APP_VERSION ?? '1.2.0';
+const ANDROID_VERSION_CODE = Number(process.env.ANDROID_VERSION_CODE ?? '2026121504');
 // Play limits versionCode across all tracks for one package.
 const PLAY_VERSION_CODE_LIMIT = 2_100_000_000;
 const IOS_BUILD_NUMBER = process.env.IOS_BUILD_NUMBER ?? '1';
@@ -110,7 +110,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     adaptiveIcon: {
       foregroundImage: './assets/adaptive-icon.png',
       monochromeImage: './assets/adaptive-icon-monochrome.png',
-      backgroundColor: '#1B55CC',
+      backgroundImage: './assets/adaptive-background.png',
+      backgroundColor: '#1D9E55',
     },
     predictiveBackGestureEnabled: true,
     allowBackup: false,
@@ -146,7 +147,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         // Preview (ad hoc) and production builds both register with production APNs.
         mode: release ? 'production' : 'development',
         icon: './assets/notification-icon.png',
-        color: '#1B55CC',
+        largeIcon: './assets/notification-large.png',
+        color: '#1D9E55',
         defaultChannel: 'analysis-ready',
         enableBackgroundRemoteNotifications: false,
       },
@@ -157,14 +159,16 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         image: './assets/splash.png',
         imageWidth: 240,
         resizeMode: 'contain',
-        backgroundColor: '#F3F6FB',
-        dark: { image: './assets/splash-dark.png', backgroundColor: '#0A1324' },
+        backgroundColor: '#FFFEF8',
+        dark: { image: './assets/splash-dark.png', backgroundColor: '#0D291D' },
       },
     ],
   ],
   experiments: { typedRoutes: false },
   extra: {
     appEnv: APP_ENV,
+    androidApplicationId: ANDROID_PACKAGE,
+    lifetimePage: process.env.RAZORPAY_LIFETIME_PAGE_URL,
     apiUrl: apiUrl(),
     deepLinkScheme: SCHEME,
     apnsEnvironment: release ? 'production' : 'development',

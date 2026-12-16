@@ -1,3 +1,4 @@
+import { checkoutPage } from './offer';
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 
@@ -9,9 +10,11 @@ export interface AppConfig {
   privacyPolicyUrl: string;
   /** False when this build cannot receive push notifications (Android built without Firebase). */
   pushAvailable: boolean;
+  lifetimePage?: string | null;
 }
 
 const extra = (Constants.expoConfig?.extra ?? {}) as Partial<AppConfig> & {
+  androidApplicationId?: string;
   androidPushConfigured?: boolean;
   iosPushConfigured?: boolean;
 };
@@ -27,6 +30,11 @@ export const config: AppConfig = {
   privacyPolicyUrl: previewOrigin
     ? previewOrigin + '/privacy'
     : (extra.privacyPolicyUrl ?? 'http://localhost:8000/privacy'),
+  lifetimePage: checkoutPage(
+    Platform.OS,
+    extra.androidApplicationId,
+    extra.lifetimePage ?? undefined,
+  ),
   pushAvailable:
     (Platform.OS === 'android' && extra.androidPushConfigured === true) ||
     (Platform.OS === 'ios' && extra.iosPushConfigured === true),

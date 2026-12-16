@@ -5,12 +5,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { ApiClientError, type SearchResponse } from '@onbusiness/api-client';
 import { friendlyError } from '@onbusiness/shared-types';
 import { useApi } from '../src/api';
+import { LifetimeOffer } from '../src/components/LifetimeOffer';
 import { OfflineBanner } from '../src/components/OfflineBanner';
 import { TenderRow } from '../src/components/TenderRow';
 import { AppButton, AppText, Banner, Skeleton } from '../src/components/ui';
 import { tenderHref } from '../src/format';
 import { addRecentSearch } from '../src/storage';
-import { prepareShortlist } from '../src/shortlist';
 import { useTheme } from '../src/theme';
 import { useOpenListings } from '../src/useOpenListings';
 
@@ -70,7 +70,6 @@ export default function Results() {
   );
   const personalize = () => {
     if (!result || loading || error || offline) return;
-    void prepareShortlist(api, query, result.catalog_version).catch(() => undefined);
     router.push({
       pathname: '/preferences',
       params: { q: query, v: String(result.catalog_version) },
@@ -82,6 +81,11 @@ export default function Results() {
       edges={['bottom', 'left', 'right']}
       style={{ flex: 1, backgroundColor: colors.background }}
     >
+      <LifetimeOffer
+        successfulQuery={
+          valid && !loading && !error && !offline && candidates.length ? query : undefined
+        }
+      />
       <FlatList
         testID="results-list"
         data={candidates}
@@ -159,13 +163,13 @@ export default function Results() {
             }}
           >
             <AppText variant="caption" tone="secondary" style={{ textAlign: 'center' }}>
-              Check bid documents against your business profile.
+              Check technical disqualification risks, required documents and deposits.
             </AppText>
             <AppButton
               testID="find-best"
               icon="sparkles-outline"
-              label="Find my best matches"
-              accessibilityHint="Starts reading documents and opens your preferences"
+              label="Get important points"
+              accessibilityHint="Review your business details before starting the PDF checks"
               disabled={loading || !!error || offline}
               onPress={personalize}
             />

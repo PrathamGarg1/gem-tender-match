@@ -10,5 +10,5 @@ try VNImageRequestHandler(url: url, options: [:]).perform([request])
 let words = (request.results ?? [])
     .compactMap { $0.topCandidates(1).first?.string }
     .joined(separator: " ").lowercased()
-let home = words.contains("tenders") && words.contains("what do you supply")
+let home = words.contains("what do you supply") && words.contains("search or add")
 exit(home ? 0 : 1)

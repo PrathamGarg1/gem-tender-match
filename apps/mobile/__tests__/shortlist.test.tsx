@@ -20,7 +20,7 @@ beforeEach(() => {
   clearCachedRecommendations();
 });
 
-it('starts one background document job on explicit press and only ranks after submit', async () => {
+it('starts one document job and ranks only after a valid final submit', async () => {
   const api = installApi();
   api.search
     .mockResolvedValueOnce(searchResponse(50, false))
@@ -35,10 +35,10 @@ it('starts one background document job on explicit press and only ranks after su
   });
   await renderRouter('./app', { initialUrl: '/results?q=RO' });
   await fireEvent.press(await screen.findByTestId('find-best'));
-  await screen.findByText(/Document checks have started/);
-  expect(api.search.mock.calls.map(([body]) => body.start_analysis)).toEqual([false, true]);
+  await screen.findByText(/Confirm below to start checking PDFs/);
+  expect(api.search.mock.calls.map(([body]) => body.start_analysis)).toEqual([false]);
   expect(api.rank).not.toHaveBeenCalled();
-  expect((await loadJob(JOB_ID))?.awaitingPreferences).toBe(true);
+  expect(await loadJob(JOB_ID)).toBeNull();
   await fireEvent.changeText(screen.getByTestId('emd-input'), '10000000001');
   expect(screen.getByTestId('prefs-submit')).toBeDisabled();
   await fireEvent.changeText(screen.getByTestId('emd-input'), '25,000');
@@ -52,7 +52,7 @@ it('starts one background document job on explicit press and only ranks after su
   await fireEvent.press(screen.getByTestId('prefs-submit'));
   await screen.findByText('5 shortlisted from 50 tenders');
   expect(screen.getAllByLabelText('Open tender detail')).toHaveLength(5);
-  expect(api.search).toHaveBeenCalledTimes(2);
+  expect(api.search.mock.calls.map(([body]) => body.start_analysis)).toEqual([false, true]);
   expect(api.rank).toHaveBeenCalledTimes(1);
   expect(api.rank.mock.calls[0]?.[2]).toMatchObject({
     search_intent: 'RO',

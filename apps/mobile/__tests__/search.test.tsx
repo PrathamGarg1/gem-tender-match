@@ -4,6 +4,7 @@ import { apiError, installApi, resetDevice, searchResponse, secureStore, summary
 
 beforeEach(() => {
   resetDevice();
+  secureStore().set('seller.supplies.v1', '0');
 });
 
 describe('home and search', () => {
@@ -80,7 +81,7 @@ describe('home and search', () => {
     });
     expect(api.job).not.toHaveBeenCalled();
     expect(api.rank).not.toHaveBeenCalled();
-    expect(screen.getByLabelText('Find my best matches')).toBeTruthy();
+    expect(screen.getByLabelText('Get important points')).toBeTruthy();
   });
 
   it('keeps recent searches on the device only', async () => {

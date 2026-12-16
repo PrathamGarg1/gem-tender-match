@@ -77,6 +77,7 @@ export function TriChoice({
               accessibilityRole="radio"
               accessibilityLabel={`${label}: ${opt.label}`}
               accessibilityState={{ selected, checked: selected }}
+              aria-checked={selected}
               onPress={() => onChange(opt.value)}
               style={({ pressed }) => ({
                 flex: 1,

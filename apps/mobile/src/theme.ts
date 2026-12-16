@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { AccessibilityInfo, Platform, useColorScheme } from 'react-native';
 import {
-  colorsFor,
+  sellerLight,
+  sellerDark,
   motion,
   radius,
   spacing,
@@ -25,7 +26,7 @@ export function useTheme(): Theme {
   const dark = scheme === 'dark';
   return {
     dark,
-    colors: colorsFor(dark ? 'dark' : 'light'),
+    colors: dark ? sellerDark : sellerLight,
     spacing,
     radius,
     type: typography,

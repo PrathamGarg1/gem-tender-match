@@ -13,23 +13,51 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { ApiClientError, type TenderSummary } from '@onbusiness/api-client';
-import { friendlyError } from '@onbusiness/shared-types';
+import { friendlyError, type LocalSellerPreferences } from '@onbusiness/shared-types';
 import { useApi } from '../src/api';
+import { SellerBrand } from '../src/components/SellerBrand';
+import { picks } from '../src/products';
+import { LifetimeOffer } from '../src/components/LifetimeOffer';
 import { OfflineBanner } from '../src/components/OfflineBanner';
 import { TenderRow } from '../src/components/TenderRow';
 import { AppButton, AppText, Banner, Skeleton } from '../src/components/ui';
 import { relativeCatalogTime, tenderHref } from '../src/format';
-import { latestJob, loadRecentSearches, type StoredJob } from '../src/storage';
+import { SupplySetup, ProductTile } from '../src/components/SupplySetup';
+import {
+  loadSupplies,
+  loadPreferences,
+  hasSavedPreferences,
+  latestJob,
+  loadRecentSearches,
+  type StoredJob,
+} from '../src/storage';
 import { useTheme } from '../src/theme';
 import { useOpenListings } from '../src/useOpenListings';
 
 type Order = 'closing_soon' | 'newest';
-const EXAMPLES = ['RO plant', 'Solar lights', 'CCTV', 'UPS'];
+const EXAMPLES = picks.slice(0, 9).map((product) => product.name);
 
 export default function Home() {
   const api = useApi();
   const router = useRouter();
   const { colors, spacing, radius, type } = useTheme();
+  const [setup, setSetup] = useState<{
+    existing: string[] | null;
+    profile: LocalSellerPreferences;
+  } | null>(null);
+  const [products, setProducts] = useState<string[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [profileError, setProfileError] = useState(false);
+  const firstVisit = useRef(true);
+  const openSetup = async () => {
+    try {
+      const [existing, profile] = await Promise.all([loadSupplies(), loadPreferences()]);
+      setProfileError(false);
+      setSetup({ existing: existing ?? [], profile });
+    } catch {
+      setProfileError(true);
+    }
+  };
   const [query, setQuery] = useState('');
   const [recent, setRecent] = useState<string[]>([]);
   const [resumable, setResumable] = useState<StoredJob | null>(null);
@@ -123,6 +151,20 @@ export default function Home() {
           .catch(() => undefined);
       };
       refreshDevice();
+      void Promise.all([loadSupplies(), loadPreferences(), hasSavedPreferences(), latestJob()])
+        .then(([existing, profile, hasProfile, job]) => {
+          if (!current) return;
+          setProducts(existing ?? []);
+          if (firstVisit.current && existing === null && !hasProfile && !job)
+            setSetup({ existing, profile });
+          firstVisit.current = false;
+        })
+        .catch(() => {
+          if (current) setProfileError(true);
+        })
+        .finally(() => {
+          if (current) setLoaded(true);
+        });
       const sub = AppState.addEventListener('change', (state) => {
         if (state === 'active') {
           refreshDevice();
@@ -165,18 +207,9 @@ export default function Home() {
               marginBottom: spacing.sm,
             }}
           >
-            <Ionicons
-              name="layers"
-              size={27}
-              color={colors.onBrand}
-              importantForAccessibility="no"
-            />
-            <AppText
-              variant="headline"
-              style={{ fontWeight: '700', color: colors.onBrand, flex: 1 }}
-            >
-              OnBusiness
-            </AppText>
+            <View style={{ flex: 1 }}>
+              <SellerBrand />
+            </View>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Settings and privacy"
@@ -268,53 +301,80 @@ export default function Home() {
               />
             </Pressable>
           </View>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={{ alignItems: 'center', gap: spacing.sm }}
-          >
-            <AppText variant="caption" style={{ color: colors.onBrandMuted }}>
-              {recent.length ? 'Recent' : 'Try'}
-            </AppText>
-            {(recent.length ? recent : EXAMPLES).map((value) => (
-              <Pressable
-                key={value}
-                accessibilityRole="button"
-                accessibilityLabel={
-                  recent.length ? 'Search again for ' + value : 'Search for ' + value
-                }
-                onPress={() => submit(value)}
-                style={({ pressed }) => ({
-                  minHeight: 48,
-                  justifyContent: 'center',
-                  opacity: pressed ? 0.7 : 1,
-                })}
-              >
-                <View
-                  style={{
-                    paddingVertical: 7,
-                    paddingHorizontal: 12,
-                    borderRadius: radius.pill,
-                    backgroundColor: colors.brandTint,
-                    maxWidth: 230,
-                  }}
+          {recent.length > 0 && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={{ alignItems: 'center', gap: spacing.sm }}
+            >
+              <AppText variant="caption" style={{ color: colors.onBrandMuted }}>
+                Recent
+              </AppText>
+              {recent.map((value) => (
+                <Pressable
+                  key={value}
+                  accessibilityRole="button"
+                  accessibilityLabel={'Search again for ' + value}
+                  onPress={() => submit(value)}
+                  style={({ pressed }) => ({
+                    minHeight: 48,
+                    justifyContent: 'center',
+                    opacity: pressed ? 0.7 : 1,
+                  })}
                 >
-                  <AppText
-                    variant="caption"
-                    style={{ color: colors.onBrand, fontWeight: '500' }}
-                    numberOfLines={1}
+                  <View
+                    style={{
+                      paddingVertical: 7,
+                      paddingHorizontal: 12,
+                      borderRadius: radius.pill,
+                      backgroundColor: colors.brandTint,
+                      maxWidth: 230,
+                    }}
                   >
-                    {value}
-                  </AppText>
-                </View>
-              </Pressable>
-            ))}
-          </ScrollView>
+                    <AppText
+                      variant="caption"
+                      style={{ color: colors.onBrand, fontWeight: '500' }}
+                      numberOfLines={1}
+                    >
+                      {value}
+                    </AppText>
+                  </View>
+                </Pressable>
+              ))}
+            </ScrollView>
+          )}
         </View>
       </View>
       <View style={{ padding: spacing.md, gap: 12 }}>
         {offline && <OfflineBanner />}
+        {profileError && <Banner tone="danger" message="Could not open your saved products." />}
+        <View
+          style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}
+        >
+          <AppText variant="headline" style={{ flex: 1 }}>
+            {products.length ? 'Your products' : 'Explore products'}
+          </AppText>
+          <AppButton
+            testID="edit-supplies"
+            label={products.length ? 'Edit' : 'Choose products'}
+            kind="ghost"
+            icon={products.length ? 'pencil' : 'add'}
+            onPress={() => void openSetup()}
+          />
+        </View>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: 10 }}
+        >
+          {(products.length ? products : EXAMPLES).map((name) => (
+            <View key={name} style={{ width: 111 }}>
+              <ProductTile name={name} onPress={() => submit(name)} />
+            </View>
+          ))}
+        </ScrollView>
+
         {resumable ? (
           <Pressable
             accessibilityRole="button"
@@ -398,12 +458,24 @@ export default function Home() {
     </>
   );
 
+  if (!loaded) return <Skeleton lines={6} testID="setup-loading" />;
+  if (setup)
+    return (
+      <SupplySetup
+        {...setup}
+        onDone={(names) => {
+          setProducts(names);
+          setSetup(null);
+        }}
+      />
+    );
   return (
     <SafeAreaView
       style={{ flex: 1, backgroundColor: colors.brand }}
       edges={['top', 'left', 'right']}
     >
       {focused ? <StatusBar style="light" /> : null}
+      <LifetimeOffer />
       <FlatList
         testID="feed-list"
         data={openItems}

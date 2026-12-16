@@ -25,7 +25,7 @@ function buildConfig(overrides: Record<string, string>) {
   }
 }
 
-it.each(['1', '2026121502', '2026121503', '2100000000'])(
+it.each(['1', '2026121502', '2026121503', '2026121504', '2100000000'])(
   'preserves valid Android version code %s without rounding',
   (code) => {
     expect(buildConfig({ ANDROID_VERSION_CODE: code })?.android?.versionCode).toBe(Number(code));
@@ -65,3 +65,22 @@ it.each(['', '0', '-1', '1.5', 'abc', '2100000001'])(
     expect(() => buildConfig({ ANDROID_VERSION_CODE: code })).toThrow(/ANDROID_VERSION_CODE/);
   },
 );
+
+it('ships the parakeet launcher and the separate OnBusiness switch for push alerts', () => {
+  const config = buildConfig({});
+  expect(config?.icon).toBe('./assets/icon.png');
+  expect(config?.android?.adaptiveIcon).toMatchObject({
+    foregroundImage: './assets/adaptive-icon.png',
+    backgroundImage: './assets/adaptive-background.png',
+    monochromeImage: './assets/adaptive-icon-monochrome.png',
+  });
+  expect(config?.plugins).toContainEqual([
+    'expo-notifications',
+    expect.objectContaining({
+      icon: './assets/notification-icon.png',
+      largeIcon: './assets/notification-large.png',
+      color: '#1D9E55',
+      defaultChannel: 'analysis-ready',
+    }),
+  ]);
+});

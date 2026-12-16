@@ -279,7 +279,10 @@ export function useAnalysis(api: Api, jobId: string): AnalysisState & { retry: (
           patch({ phase: 'processing' });
           next = (retryAfterSeconds ?? 2) * 1000;
         } else {
-          const offline = code === 'network_error';
+          // The first slow read after a notification tap already has a scheduled
+          // retry. Show reconnection progress and surface an error if it persists.
+          const offline =
+            code === 'network_error' || (code === 'timeout' && retryable && failures === 0);
           patch({
             phase: offline ? 'processing' : 'error',
             offline,

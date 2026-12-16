@@ -35,7 +35,7 @@ for _ in {1..15}; do
   sleep 3
   xcrun simctl io "$phone" screenshot "$RUNNER_TEMP/screen.png"
   if "$RUNNER_TEMP/verify-screen" "$RUNNER_TEMP/screen.png"; then
-    echo "Verified iPhone home screen and search box"
+    echo "Verified iPhone product setup and search box"
     exit 0
   fi
 done

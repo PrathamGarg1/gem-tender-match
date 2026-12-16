@@ -101,7 +101,7 @@ export function prepareShortlist(
   return attempt.promise;
 }
 
-// The form only observes a read already requested by tapping the shortlist action.
+// The form may observe an existing draft. Opening it must never start PDF work.
 export function pendingShortlist(api: Api, query: string, catalogVersion?: number) {
   if (!query) return undefined;
   const pending = attempts.get(query);

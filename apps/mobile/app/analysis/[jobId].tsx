@@ -149,7 +149,11 @@ export default function AnalysisScreen() {
           </AppText>
           <AppText variant="callout" tone="secondary">
             {phase === 'complete'
-              ? recs.length + ' shortlisted from ' + best?.processed_candidates + ' tenders'
+              ? best?.processed_candidates === 1
+                ? recs.length
+                  ? '1 tender shortlisted'
+                  : '1 tender checked'
+                : recs.length + ' shortlisted from ' + best?.processed_candidates + ' tenders'
               : 'Personalised tender analysis'}
           </AppText>
         </View>
@@ -208,7 +212,7 @@ export default function AnalysisScreen() {
           </View>
           <ProgressBar
             value={total ? done / total : 0}
-            label={done + ' of ' + total + ' tenders checked'}
+            label={done + ' of ' + total + (total === 1 ? ' tender checked' : ' tenders checked')}
           />
           <AppText variant="callout" tone="secondary">
             {phase === 'ranking'
@@ -279,7 +283,15 @@ export default function AnalysisScreen() {
         <AppButton
           kind="secondary"
           icon={expanded ? 'chevron-up' : 'chevron-down'}
-          label={expanded ? 'Hide all tenders' : 'View all ' + checked.length + ' tenders'}
+          label={
+            checked.length === 1
+              ? expanded
+                ? 'Hide tender'
+                : 'View tender'
+              : expanded
+                ? 'Hide all tenders'
+                : 'View all ' + checked.length + ' tenders'
+          }
           onPress={() => setExpanded(!expanded)}
         />
       ) : null}

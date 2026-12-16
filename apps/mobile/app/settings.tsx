@@ -151,7 +151,7 @@ export default function Settings() {
     }
     Alert.alert(
       'Delete data on this phone?',
-      'This removes recent searches, saved preferences, analysis keys and cached recommendations from this phone.',
+      'This removes your products, recent searches, preferences, analysis keys and cached recommendations from this phone.',
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Delete', style: 'destructive', onPress: () => void remove() },

@@ -130,7 +130,11 @@ export function RecommendationCard({
         </View>
       ) : null}
       {rec.blockers.length > 0 ? (
-        <Banner tone="danger" title="Blockers" message={rec.blockers.join('\n')} />
+        <Banner
+          tone="danger"
+          title="Possible disqualification risks"
+          message={rec.blockers.join('\n')}
+        />
       ) : null}
       {rec.cautions.length > 0 ? (
         <Banner tone="caution" title="Check before bidding" message={rec.cautions.join('\n')} />

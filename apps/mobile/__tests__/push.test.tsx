@@ -57,6 +57,32 @@ it('supports GMS emulators and configures the channel before requesting Android 
   expect(JSON.stringify([...secureStore().values()])).not.toContain(notificationState().token.data);
 });
 
+it('recovers from transient Play Services startup without duplicate permission or job registration', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
+  await savePushPreference(true);
+  const api = installApi();
+  jest
+    .mocked(Notifications.getDevicePushTokenAsync)
+    .mockRejectedValueOnce(new Error('java.io.IOException: SERVICE_NOT_AVAILABLE'));
+  expect(await registerForJobNotifications(api, JOB_ID, JOB_TOKEN, { prompt: true })).toBe(
+    'registered',
+  );
+  expect(Notifications.getDevicePushTokenAsync).toHaveBeenCalledTimes(2);
+  expect(Notifications.requestPermissionsAsync).toHaveBeenCalledTimes(1);
+  expect(api.registerNotification).toHaveBeenCalledTimes(1);
+});
+
+it('does not retry permanent configuration errors or claim alerts are ready', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
+  const api = installApi();
+  jest
+    .mocked(Notifications.getDevicePushTokenAsync)
+    .mockRejectedValueOnce(new Error('INVALID_SENDER'));
+  expect(await enableNotifications(api)).toBe('failed');
+  expect(Notifications.getDevicePushTokenAsync).toHaveBeenCalledTimes(1);
+  expect(api.registerNotification).not.toHaveBeenCalled();
+});
+
 function androidPermission(canAskAgain: boolean) {
   jest.replaceProperty(Platform, 'OS', 'android');
   jest.spyOn(Platform, 'Version', 'get').mockReturnValue(34);

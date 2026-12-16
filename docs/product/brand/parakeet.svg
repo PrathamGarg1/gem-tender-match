@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>OnBusiness — Parakeet</title>
+  <desc>A parakeet in profile. The right-hand knob of the OnBusiness switch forms the bird's watchful eye.</desc>
+  <defs>
+    <linearGradient id="bg" x1=".32" y1="0" x2=".8" y2="1">
+      <stop stop-color="#009a58"/><stop offset="1" stop-color="#006644"/>
+    </linearGradient>
+    <linearGradient id="green" x1=".31" y1=".02" x2=".51" y2="1">
+      <stop stop-color="#c9fc78"/><stop offset=".42" stop-color="#79e962"/><stop offset="1" stop-color="#15aa58"/>
+    </linearGradient>
+    <linearGradient id="neck" x2="1" y2=".25">
+      <stop stop-color="#18894a"/><stop offset="1" stop-color="#62e74f"/>
+    </linearGradient>
+    <linearGradient id="cream" x1=".31" y1=".33" x2=".47" y2="1">
+      <stop stop-color="#ffffed"/><stop offset="1" stop-color="#d0f6ab"/>
+    </linearGradient>
+    <linearGradient id="fruit" x1=".72" y1=".08" x2=".36" y2=".96">
+      <stop stop-color="#ffdc47"/><stop offset=".55" stop-color="#ff9629"/><stop offset="1" stop-color="#ff4828"/>
+    </linearGradient>
+    <linearGradient id="wing" x1=".8" y1="0" x2=".13" y2=".84">
+      <stop stop-color="#a2ef56"/><stop offset="1" stop-color="#02a05a"/>
+    </linearGradient>
+  </defs>
+  <g id="background"><rect x="-350" y="-350" width="1724" height="1724" fill="url(#bg)"/></g>
+  <g id="mascot">
+    <!-- Neck, crown and swept crest. -->
+    <path fill="url(#green)" d="M81 1118C175 854 227 721 221 555Q211 352 388 262Q296 245 265 140Q412 120 490 191Q450 118 489 65Q546 94 578 166C721 156 837 245 845 398Q862 534 699 689Q639 764 678 881L769 1214H35Z"/>
+    <path fill="url(#neck)" d="M221 553Q178 472 126 481Q128 587 211 652Q162 622 114 653Q137 731 222 746L230 610Z"/>
+    <path fill="#013d30" d="M177 918Q483 890 635 660L721 555Q654 791 759 1155L835 1440H179Z"/>
+    <path fill="url(#cream)" d="M366 466Q375 359 492 355Q647 337 747 407L730 663Q690 740 613 833Q552 909 522 1102L511 1440H213L239 1102Q384 814 361 609Z"/>
+    <!-- The upper mandible curves over a short lower beak. -->
+    <path fill="#e65721" d="M651 530Q764 541 831 637Q779 746 671 724Q663 633 651 530Z"/>
+    <path fill="#073729" data-tone="cut" d="M653 550Q734 579 805 644Q701 679 602 595Q664 616 708 596Z"/>
+    <path fill="url(#fruit)" d="M722 408C891 378 965 515 925 654Q905 720 831 762C837 655 770 610 701 600Q643 588 666 518Z"/>
+    <path fill="#ffed85" d="M771 429Q870 434 905 533C873 493 836 466 768 462Z"/>
+    <!-- The toggle is also the parakeet's mask. -->
+    <g id="toggle">
+      <rect x="296" y="300" width="500" height="250" rx="125" fill="#1d9e55" data-tone="cut"/>
+      <circle cx="671" cy="425" r="99" fill="#fffff6"/>
+      <ellipse cx="689" cy="425" rx="53" ry="65" fill="#062c25" data-tone="cut"/>
+      <circle cx="706" cy="396" r="16" fill="#fff"/>
+    </g>
+    <path fill="url(#wing)" d="M-116 1430L-26 1190C86 898 138 675 381 658Q434 654 461 681Q392 713 367 767Q438 731 502 758Q329 803 321 1126L314 1430Z"/>
+    <path fill="#2fbc52" d="M345 315Q426 220 559 227Q453 239 345 315Z"/>
+  </g>
+</svg>

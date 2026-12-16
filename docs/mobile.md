@@ -7,7 +7,7 @@ The app is built with Expo and React Native. It shares the typed API client and 
 | Screen | What happens |
 | --- | --- |
 | Home | Search, review recent queries, sort open tenders or resume the latest analysis |
-| Results | Browse up to 50 keyword and semantic matches. Only **Find my best matches** starts the background document checks |
+| Results | Browse up to 50 keyword and semantic matches. **Get important points** opens preferences. Confirm to start PDF checks |
 | Business preferences | Provide optional capabilities, regions, limits and status. Confirmation attaches an answer snapshot to this job. Editing the saved profile does not change existing jobs |
 | Analysis | See progress, the five best supported matches at most, their reasons and all checked bids. If model ranking fails the app explains that search order and eligibility checks were used |
 | Tender | Inspect current terms, items, quantities, delivery places, source pages and original files. A prior revision is shown only if explicitly expanded |
@@ -29,8 +29,8 @@ Both apps hide listings when their deadlines pass. If this happens offline, the 
 | --- | --- | --- |
 | `APP_ENV` | `development` | `development`, `preview` or `production` |
 | `API_PUBLIC_URL` | `http://localhost:8000` in development | Required for preview and production; the config fails without it |
-| `APP_VERSION` | `1.1.1` | Semantic version shown in stores |
-| `ANDROID_VERSION_CODE` | `2026121503` | For a new upload use the highest code already used for this package plus one. Play allows up to 2,100,000,000. |
+| `APP_VERSION` | `1.2.0` | Semantic version shown in stores |
+| `ANDROID_VERSION_CODE` | `2026121504` | For a new upload use the highest code already used for this package plus one. Play allows up to 2,100,000,000. |
 | `IOS_BUILD_NUMBER` | `1` | Increase for every App Store Connect upload |
 | `ANDROID_APPLICATION_ID` | `in.onbusiness.gemtendermatch` | Confirm with the owner before the first store upload |
 | `IOS_BUNDLE_IDENTIFIER` | `in.onbusiness.gemtendermatch` | Must match the APNs key's app and SNS APNs platform apps |

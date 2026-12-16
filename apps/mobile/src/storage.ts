@@ -1,7 +1,9 @@
+import { advanceOffer, OFFER_KEY, type OfferState } from './offer';
 import * as SecureStore from './secureStore';
 import { EMPTY_PREFERENCES, type LocalSellerPreferences } from '@onbusiness/shared-types';
 
 /** Only the rank request may send a job's saved answers off the device. */
+const SUPPLIES_KEY = 'seller.supplies.v1';
 const PREFS_KEY = 'prefs.v1';
 const RECENT_KEY = 'recent.v1';
 const JOB_INDEX_KEY = 'jobs.v1';
@@ -62,6 +64,33 @@ function update<T>(operation: () => Promise<T>): Promise<T> {
     () => undefined,
   );
   return task;
+}
+
+// A missing list means this is the first visit. An empty list is a deliberate skip.
+// Keep individual writes small, including when a supplier adds long Unicode names.
+export async function loadSupplies(): Promise<string[] | null> {
+  const count = await readJson<number>(SUPPLIES_KEY);
+  if (count === null) return null;
+  const names = await Promise.all(
+    Array.from({ length: count }, (_, i) => readJson<string>(SUPPLIES_KEY + '.' + i)),
+  );
+  return names.filter(
+    (n): n is string => typeof n === 'string' && n.length >= 2 && n.length <= 200,
+  );
+}
+
+async function writeSupplies(names: string[]) {
+  const before = (await readJson<number>(SUPPLIES_KEY)) ?? 0;
+  for (const [index, name] of names.entries()) await writeJson(SUPPLIES_KEY + '.' + index, name);
+  await writeJson(SUPPLIES_KEY, names.length);
+  for (let index = names.length; index < before; index++)
+    await SecureStore.deleteItemAsync(SUPPLIES_KEY + '.' + index, OPTIONS);
+}
+export function saveSupplies(names: string[], profile?: LocalSellerPreferences) {
+  return update(async () => {
+    if (profile) await writeJson(PREFS_KEY, profile);
+    await writeSupplies(names);
+  });
 }
 
 export async function loadPreferences(): Promise<LocalSellerPreferences> {
@@ -203,8 +232,27 @@ export function savePushRegistration(push: StoredPush): Promise<void> {
 export function deleteAllLocalData(): Promise<void> {
   return update(async () => {
     for (const id of await jobIds()) await removeRecord(id);
-    for (const key of [PREFS_KEY, RECENT_KEY, JOB_INDEX_KEY, PUSH_KEY, PUSH_PREFERENCE_KEY]) {
+    await writeSupplies([]);
+    for (const key of [
+      SUPPLIES_KEY,
+      PREFS_KEY,
+      RECENT_KEY,
+      JOB_INDEX_KEY,
+      PUSH_KEY,
+      PUSH_PREFERENCE_KEY,
+      OFFER_KEY,
+    ]) {
       await SecureStore.deleteItemAsync(key, OPTIONS);
     }
+  });
+}
+
+// Store only a capped count and deadline. This never grants a purchase entitlement.
+export function offerDeadline(countSearch: boolean) {
+  return update(async () => {
+    const previous = await readJson<OfferState>(OFFER_KEY);
+    const next = advanceOffer(previous, countSearch, Date.now());
+    if (countSearch && next !== previous) await writeJson(OFFER_KEY, next);
+    return next.endsAt;
   });
 }
