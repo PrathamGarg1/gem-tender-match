@@ -465,3 +465,52 @@ def test_partial_update_never_publishes_on_failure_or_during_full_run(
     assert c.vectors.snapshot is original
     client.portal.call(c.catalog.execute, manual.run_id)
     assert search(client, "GEM/2026/B/7000061")
+
+
+def test_closed_lookup_404_and_retryable_failures_do_not_block_new_bids(
+    client: TestClient, gem_state: FakeGemState, monkeypatch: Any
+) -> None:
+    from datetime import timedelta
+
+    import pytest
+
+    from app.catalog.incremental import update_listings
+    from app.db.database import iso, utcnow
+    from app.gem.client import GemListClient
+    from app.gem.http import FetchError
+
+    c = client.app.state.container
+    c.settings.gem_end_date_z_is_ist = False
+    now = utcnow()
+    for i in (1, 2):
+        gem_state.docs.append(make_doc(i, "Book", "Office", end_at=iso(now - timedelta(minutes=3))))
+    wait(client, start(client)["run_id"])
+    gem_state.docs = [make_doc(3, "Printer", "Office")]
+    calls: list[str] = []
+
+    async def lookup(self: Any, bid: str, **kwargs: Any) -> Any:
+        calls.append(bid)
+        if bid.endswith("1"):
+            raise FetchError("http_404", status=404, retryable=False)
+        if len(calls) == 2:
+            raise FetchError("timeout", retryable=True)
+        return make_doc(2, "Book", "Office", end_at=iso(now + timedelta(days=4)))
+
+    monkeypatch.setattr(GemListClient, "lookup_bid", lookup)
+    one, two = "GEM/2026/B/7000001", "GEM/2026/B/7000002"
+    assert client.portal.call(update_listings, c, now) == 1
+    assert calls == [one, two]
+    assert search(client, "GEM/2026/B/7000003")
+    assert not search(client, one)
+    assert not search(client, two)
+    assert client.portal.call(update_listings, c, now + timedelta(minutes=5)) == 1
+    assert calls == [one, two, two]
+    assert search(client, two)
+
+    async def bad_page(*args: Any, **kwargs: Any) -> Any:
+        raise FetchError("http_404", status=404, retryable=False)
+
+    monkeypatch.setattr(GemListClient, "page", bad_page)
+    with pytest.raises(FetchError, match="http_404"):
+        client.portal.call(update_listings, c, now + timedelta(minutes=10))
+    assert c.catalog.status().catalog_version == 3

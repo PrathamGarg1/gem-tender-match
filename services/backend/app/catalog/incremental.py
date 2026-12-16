@@ -18,6 +18,7 @@ import numpy as np
 from app.catalog.listings import upsert_listing
 from app.db.database import get_setting, iso, parse_iso, set_setting, utcnow
 from app.gem.client import GemListClient
+from app.gem.http import FetchError
 from app.gem.limiter import Priority
 from app.gem.listing import ListSort, SchemaDriftError, TenderRow, normalize_row, parse_end_at
 from app.search.text import index_input
@@ -202,7 +203,19 @@ async def update_listings(c: Container, now: datetime) -> int:
     await collect("Bid-End-Date-Oldest", CLOSING_PAGES)
     for end, bid in expired:
         if bid not in rows:
-            doc = await client.lookup_bid(bid, priority=Priority.CATALOG)
+            try:
+                doc = await client.lookup_bid(bid, priority=Priority.CATALOG)
+            except FetchError as exc:
+                # GeM returns HTTP 404 when an expired ID has left ongoing
+                # bids. Only this exact lookup, after both successful listing
+                # scans, can treat 404 as an ordinary negative result.
+                if exc.status == 404:
+                    doc = None
+                else:
+                    # Keep the cursor before the failed ID. The next scheduled
+                    # check resumes there without losing verified new starts.
+                    log.warning("deadline check deferred", extra={"error_code": exc.code})
+                    break
             if doc is not None:
                 row = normalize_row(doc, z_is_ist_wallclock=ist)
                 if row is None or row.bid_number != bid or not row.end_at:

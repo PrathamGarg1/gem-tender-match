@@ -24,7 +24,7 @@ for attempt in 1 2 3; do
   if ./gradlew --no-daemon "${tasks[@]}" 2>&1 | tee "$RUNNER_TEMP/package.log"; then
     break
   fi
-  if [[ "$attempt" == 3 ]] || ! grep -Eq 'could not resolve plugin artifact|Could not (GET|HEAD) .https://|Could not download .*\.jar' "$RUNNER_TEMP/package.log"; then
+  if [[ "$attempt" == 3 ]] || ! grep -Eq 'could not resolve plugin artifact|Could not (GET|HEAD) .https://|Could not download .*\.jar|Could not find (org\.jetbrains\.kotlin|io\.github\.java-diff-utils):' "$RUNNER_TEMP/package.log"; then
     exit 1
   fi
   init_dir="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"

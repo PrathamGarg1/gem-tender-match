@@ -31,7 +31,7 @@ for attempt in 1 2 3; do
   if bash scripts/local/android_release_build.sh 2>&1 | tee "$RUNNER_TEMP/android-build.log"; then
     break
   fi
-  if [[ $attempt == 3 ]] || ! grep -Eq 'could not resolve plugin artifact|Could not (GET|HEAD) .https://|Could not download .*\.jar' "$RUNNER_TEMP/android-build.log"; then
+  if [[ $attempt == 3 ]] || ! grep -Eq 'could not resolve plugin artifact|Could not (GET|HEAD) .https://|Could not download .*\.jar|Could not find (org\.jetbrains\.kotlin|io\.github\.java-diff-utils):' "$RUNNER_TEMP/android-build.log"; then
     exit 1
   fi
   if [[ $attempt == 1 ]]; then

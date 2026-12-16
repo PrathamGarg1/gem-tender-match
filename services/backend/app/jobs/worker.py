@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 from app.catalog.incremental import update_listings
 from app.db.database import iso, utcnow
 from app.documents.reader import ReadError
+from app.gem.http import FetchError
 from app.jobs.leases import Lease, WorkQueue
 from app.jobs.states import ReadState
 
@@ -145,6 +146,12 @@ class Worker:
     async def _update_catalog(self) -> None:
         try:
             await update_listings(self.c, utcnow())
+        except FetchError as exc:
+            log.warning("incremental GeM fetch failed", extra={"error_code": exc.code})
+            if exc.retry_after:
+                self._next_incremental = max(
+                    self._next_incremental, asyncio.get_running_loop().time() + exc.retry_after
+                )
         except Exception:
             log.exception("incremental catalog update failed, keeping previous generation")
 
