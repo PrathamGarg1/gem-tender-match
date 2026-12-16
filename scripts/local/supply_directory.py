@@ -26,14 +26,9 @@ def main():
     services = names(r["display_name"] for r in feed if r["status"] == "active")
     if not goods or not services:
         raise ValueError("Empty directory")
-    dest = (
-        Path(__file__).resolve().parents[2] / "apps/mobile/assets/supply/directory.json"
-    )
+    dest = Path(__file__).resolve().parents[2] / "apps/mobile/assets/supply/directory.json"
     dest.parent.mkdir(exist_ok=True)
-    dest.write_text(
-        json.dumps({"goods": goods, "services": services}, ensure_ascii=False, indent=1)
-        + "\n"
-    )
+    dest.write_text(json.dumps({"goods": goods, "services": services}, ensure_ascii=False, indent=2) + "\n")
     print(len(goods), len(services), len({s.casefold() for s in goods + services}))
 
 
