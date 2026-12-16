@@ -274,14 +274,18 @@ function Summary({ status }: { status: CatalogStatus }) {
         <div>
           <h2>
             <Icon name="time" />
-            Last successful refresh
+            Latest catalog check
           </h2>
           <strong className="date" data-testid="last-refresh">
-            {formatIst(fresh)}
+            {formatIst(status.last_incremental_at ?? fresh)}
           </strong>
-          <span className={`badge ${!fresh ? '' : status.stale ? 'interrupted' : 'succeeded'}`}>
-            {!fresh ? 'Awaiting first refresh' : status.stale ? 'Refresh overdue' : 'Up to date'}
-          </span>
+          {!fresh || status.stale ? (
+            <span className={`badge ${status.stale ? 'interrupted' : ''}`}>
+              {!fresh ? 'Awaiting first refresh' : 'Full refresh overdue'}
+            </span>
+          ) : (
+            <p>Full refresh · {formatIst(fresh)}</p>
+          )}
         </div>
         <div>
           <h2>

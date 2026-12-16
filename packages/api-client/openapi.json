@@ -523,6 +523,18 @@
             ],
             "title": "Index Version"
           },
+          "last_incremental_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Incremental At"
+          },
           "last_successful_refresh_at": {
             "anyOf": [
               {

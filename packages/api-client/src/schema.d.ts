@@ -470,6 +470,8 @@ export interface components {
             daily_refresh_hour_ist?: number | null;
             /** Index Version */
             index_version: string | null;
+            /** Last Incremental At */
+            last_incremental_at?: string | null;
             /** Last Successful Refresh At */
             last_successful_refresh_at: string | null;
             /** Open Tenders */

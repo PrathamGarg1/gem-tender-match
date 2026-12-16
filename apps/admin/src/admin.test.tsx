@@ -8,7 +8,7 @@ import {
   type CatalogRunList,
 } from '@onbusiness/api-client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { App } from './App';
+import { App, fetchConfig } from './App';
 import { accessToken, authorizeUrl, codeChallenge } from './auth';
 import { Catalog } from './Catalog';
 
@@ -79,6 +79,18 @@ beforeEach(() => {
 });
 
 describe('open catalog admin', () => {
+  it('retries a dropped public read once and never retries an HTTP denial', async () => {
+    const request = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError('Network request failed'))
+      .mockResolvedValueOnce(json(200, CONFIG))
+      .mockResolvedValueOnce(json(403, {}));
+    vi.stubGlobal('fetch', request);
+    await expect(fetchConfig()).resolves.toEqual(CONFIG);
+    await expect(fetchConfig()).rejects.toThrow('Config unavailable');
+    expect(request).toHaveBeenCalledTimes(3);
+  });
+
   it('shows the catalog with no sign-in', async () => {
     vi.stubGlobal(
       'fetch',
@@ -249,6 +261,14 @@ describe('Cognito PKCE sign-in', () => {
 });
 
 describe('catalog screen', () => {
+  it('separates the latest check from the last full refresh', async () => {
+    const list = runs(null);
+    list.status.last_incremental_at = '2026-12-12T06:30:00Z';
+    render(<Catalog api={asApi(fakeApi(list))} />);
+    expect(await screen.findByTestId('last-refresh')).toHaveTextContent('12:00 IST');
+    expect(screen.getByText(/Full refresh ·/)).toHaveTextContent('10:00 IST');
+  });
+
   it('shows freshness, the stale warning and blocks new runs while one is active', async () => {
     const api = fakeApi(runs(run(), [], true));
     render(<Catalog api={asApi(api)} />);

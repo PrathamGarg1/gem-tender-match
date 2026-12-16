@@ -15,6 +15,7 @@ import uuid
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
+from app.catalog.incremental import update_listings
 from app.db.database import iso, utcnow
 from app.documents.reader import ReadError
 from app.jobs.leases import Lease, WorkQueue
@@ -39,6 +40,8 @@ class Worker:
         self._running: dict[str, asyncio.Task[None]] = {}
         self._stopping = asyncio.Event()
         self._last_maintenance = 0.0
+        self._next_incremental = 0.0
+        self._incremental: asyncio.Task[None] | None = None
 
     @property
     def concurrency(self) -> int:
@@ -62,6 +65,10 @@ class Worker:
             self._loop_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._loop_task
+        if self._incremental is not None:
+            self._incremental.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._incremental
         tasks = list(self._running.values())
         if tasks:
             _, pending = await asyncio.wait(tasks, timeout=timeout)
@@ -117,12 +124,29 @@ class Worker:
         self.jobs.reconcile_pending_jobs()
         if self.c.catalog is not None:
             try:
-                self.c.catalog.refresh_if_due()
+                if not self.c.catalog.refresh_if_due():
+                    self._schedule_incremental()
             except Exception:
                 log.exception("daily catalog refresh could not start")
         self.queue.purge_finished(utcnow() - timedelta(days=7))
         if self.c.metrics is not None:
             self.c.metrics.emit()
+
+    def _schedule_incremental(self) -> None:
+        minutes = self.c.settings.catalog_incremental_minutes
+        if not minutes or self.c.settings.daily_refresh_hour_ist is None:
+            return
+        now = asyncio.get_running_loop().time()
+        if now < self._next_incremental or (self._incremental and not self._incremental.done()):
+            return
+        self._next_incremental = now + minutes * 60
+        self._incremental = asyncio.create_task(self._update_catalog(), name="catalog-updates")
+
+    async def _update_catalog(self) -> None:
+        try:
+            await update_listings(self.c, utcnow())
+        except Exception:
+            log.exception("incremental catalog update failed, keeping previous generation")
 
     async def drain(self, timeout: float = 30.0) -> None:
         """Test helper: run until no work is pending or running."""

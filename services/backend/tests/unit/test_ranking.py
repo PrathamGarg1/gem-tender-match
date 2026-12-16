@@ -371,6 +371,13 @@ def test_summary_shows_the_text_of_cited_lines() -> None:
     assert "cite the line that contains the fact, not the item title" in RANK_SYSTEM_PROMPT
 
 
+def test_document_facts_cannot_establish_an_unspecified_seller_budget() -> None:
+    reason = {"text": "EMD 50000 is within your limit", "evidence_ids": ["E1"]}
+    raw = {"recommendations": [entry("B1", why=[reason])]}
+    assert _validate(raw, SellerPreferences(capabilities="RO plants"))[0].why == []
+    assert _validate(raw)[0].why == [reason["text"]]
+
+
 def test_a_heading_does_not_support_a_negated_requirement() -> None:
     prefs = SellerPreferences(capabilities="RO plants")
     c = tender()
@@ -385,6 +392,10 @@ def test_a_heading_does_not_support_a_negated_requirement() -> None:
                         {
                             "text": "No EMD required, fitting the seller's financial limit.",
                             "evidence_ids": ["E81"],
+                        },
+                        {
+                            "text": "No EMD required, matching seller's financial limits.",
+                            "evidence_ids": ["E68"],
                         },
                         {"text": "No EMD is required", "evidence_ids": ["E68"]},
                     ],

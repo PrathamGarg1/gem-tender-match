@@ -75,6 +75,7 @@ def build_router(static_dir: Path | None) -> APIRouter:
             include={
                 "catalog_version",
                 "last_successful_refresh_at",
+                "last_incremental_at",
                 "open_tenders",
                 "index_version",
                 "stale",

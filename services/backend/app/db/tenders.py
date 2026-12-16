@@ -98,7 +98,7 @@ def feed_page(
 
 def catalog_meta(conn: sqlite3.Connection) -> tuple[int, datetime | None]:
     version = int(get_setting(conn, "catalog_version") or 0)
-    refreshed = get_setting(conn, "last_successful_refresh_at")
+    refreshed = get_setting(conn, "last_incremental_at") or get_setting(conn, "last_successful_refresh_at")
     return version, _dt(refreshed)
 
 

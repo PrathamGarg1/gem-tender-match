@@ -28,11 +28,21 @@ type View =
       account?: { username: string; config: AdminConfig };
     };
 
+async function readPublic(url: '/admin/config.json' | '/admin/overview.json') {
+  const signal = AbortSignal.timeout(15000);
+  const get = () => fetch(url, { cache: 'no-store', signal });
+  try {
+    return await get();
+  } catch (error) {
+    if (!(error instanceof TypeError) || signal.aborted) throw error;
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    if (signal.aborted) throw error;
+    return get();
+  }
+}
+
 export async function fetchConfig(): Promise<AdminConfig> {
-  const response = await fetch('/admin/config.json', {
-    cache: 'no-store',
-    signal: AbortSignal.timeout(15000),
-  });
+  const response = await readPublic('/admin/config.json');
   if (!response.ok) throw new Error('Config unavailable');
   return response.json();
 }
@@ -81,10 +91,7 @@ export function App({ loadConfig = fetchConfig, navigate = goTo }: AppProps) {
             api: {
               ...publicApi,
               async catalogRuns() {
-                const response = await fetch('/admin/overview.json', {
-                  cache: 'no-store',
-                  signal: AbortSignal.timeout(15000),
-                });
+                const response = await readPublic('/admin/overview.json');
                 if (!response.ok) throw new Error('Catalog unavailable');
                 return response.json();
               },

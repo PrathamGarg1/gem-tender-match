@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from app.api.models import CatalogRun, CatalogRunMode, CatalogStatus
+from app.catalog.listings import upsert_listing
 from app.catalog.walk import (
     BACKOFF_CODES,
     QUICK_BACKOFF_RETRIES,
@@ -124,6 +125,7 @@ class CatalogService:
     def status(self) -> CatalogStatus:
         with self.c.db.read() as conn:
             refreshed = get_setting(conn, "last_successful_refresh_at")
+            incremental = get_setting(conn, "last_incremental_at")
             version = int(get_setting(conn, "catalog_version") or 0)
             index_version = get_setting(conn, "index_version")
             count = open_count(conn)
@@ -137,6 +139,7 @@ class CatalogService:
         return CatalogStatus(
             daily_refresh_hour_ist=self.c.settings.daily_refresh_hour_ist,
             last_successful_refresh_at=refreshed_at,
+            last_incremental_at=parse_iso(incremental) if incremental else None,
             open_tenders=count,
             catalog_version=version,
             index_version=index_version,
@@ -662,38 +665,7 @@ class CatalogService:
                     new_count += 1
                 elif row["old_revision"] != tender.listing_revision:
                     changed_count += 1
-                conn.execute(
-                    "INSERT INTO tenders (bid_number, b_id, parent_b_id, title, category, quantity, ministry, "
-                    "department, end_at, goods, custom_item, high_value, is_open, listing_revision, catalog_version, "
-                    "first_seen_at, last_seen_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?) "
-                    "ON CONFLICT(bid_number) DO UPDATE SET b_id = excluded.b_id, parent_b_id = excluded.parent_b_id, "
-                    "title = excluded.title, category = excluded.category, quantity = excluded.quantity, "
-                    "ministry = excluded.ministry, department = excluded.department, end_at = excluded.end_at, "
-                    "goods = excluded.goods, custom_item = excluded.custom_item, high_value = excluded.high_value, "
-                    "is_open = 1, catalog_version = excluded.catalog_version, last_seen_at = excluded.last_seen_at, "
-                    "updated_at = CASE WHEN tenders.listing_revision = excluded.listing_revision "
-                    "THEN tenders.updated_at ELSE excluded.updated_at END, "
-                    "listing_revision = excluded.listing_revision",
-                    (
-                        tender.bid_number,
-                        tender.b_id,
-                        tender.parent_b_id,
-                        tender.title,
-                        tender.category,
-                        tender.quantity,
-                        tender.ministry,
-                        tender.department,
-                        tender.end_at,
-                        _flag(tender.goods),
-                        _flag(tender.custom_item),
-                        _flag(tender.high_value),
-                        tender.listing_revision,
-                        version,
-                        now,
-                        now,
-                        now,
-                    ),
-                )
+                upsert_listing(conn, tender, version, now)
             closed = conn.execute(
                 "UPDATE tenders SET is_open = 0, updated_at = ? WHERE is_open = 1 AND bid_number NOT IN "
                 "(SELECT bid_number FROM catalog_run_rows WHERE run_id = ?)",
@@ -718,6 +690,9 @@ class CatalogService:
                 raise FetchError("index_check_failed", retryable=False)
             set_setting(conn, "catalog_version", str(version))
             set_setting(conn, "last_successful_refresh_at", now)
+            conn.execute(
+                "DELETE FROM app_settings WHERE key IN ('catalog_expiry_cursor', 'last_incremental_at')"
+            )
             set_setting(conn, "embedding_model_revision", snapshot.model_revision)
             set_setting(
                 conn, "index_version", f"{version}:{snapshot.model_id}@{snapshot.model_revision[:12]}"
@@ -736,7 +711,3 @@ class CatalogService:
             "catalog run committed",
             extra={"run_id": run_id, "catalog_version": version, "open": len(snapshot.bid_numbers)},
         )
-
-
-def _flag(value: bool | None) -> int | None:
-    return None if value is None else int(value)

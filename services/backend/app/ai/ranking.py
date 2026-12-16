@@ -37,6 +37,7 @@ Rules:
 - Rank only bid numbers that appear in the candidates. Return up to five suitable tenders, best first. Include a specific, cited reason for each.
 - First check that the bid actually asks for the product or service in search_intent. A similar title alone is insufficient. A search expresses interest and does not prove a qualification.
 - Use search_position (1 is most relevant) to break close ties and when search_intent is empty. Never infer capabilities from an empty answer.
+- A null max_emd_inr means the seller gave no spending limit. State the EMD requirement without claiming it fits a budget.
 - fit_score is an integer 0 to 100 for how well the tender matches the search, seller's capabilities, service states and stated limits.
 - strong_match is true only when the products or services clearly match the seller's capabilities and nothing blocks eligibility.
 - headline is one factual sentence. why has at most three short reasons grounded in the candidate data.
@@ -46,6 +47,13 @@ Rules:
 - evidence_ids may only contain IDs listed for that candidate.
 - Copy numbers exactly as they appear in the input. Never compute new figures.
 - Never recommend, estimate or mention a price, rate, discount or quote."""
+
+_SELLER_LIMIT = re.compile(
+    r"\b(?:financial (?:limits?|constraints?)|(?:your|seller(?:['’]s)?) "
+    r"(?:(?:emd|financial|spending) )?(?:limits?|budget|maximum|cap)|"
+    r"(?:within|under|below|above|over|exceeds?) (?:the )?(?:emd )?(?:limits?|budget|cap))\b",
+    re.IGNORECASE,
+)
 
 _RANK_PRICE = re.compile(
     r"\b(price|prices|pricing|priced|quote|quoting|quotation|rate|rates|discount|margin|l1|"
@@ -744,6 +752,8 @@ def validate_ranking(
             text, ids = _claim(value, entry_ids, valid_ids)
             if text is None or _RANK_PRICE.search(text):
                 return None, [], False
+            if prefs.max_emd_inr is None and _SELLER_LIMIT.search(text):
+                return text, ids, False
             return text, ids, claim_supported(text, ids, evidence, places, seller_numbers, seller_text)
 
         claims: list[RankedClaim] = []

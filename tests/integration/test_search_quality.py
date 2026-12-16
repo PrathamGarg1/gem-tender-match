@@ -43,6 +43,34 @@ def refresh(client: TestClient) -> None:
         time.sleep(0.05)
 
 
+def test_bid_search_returns_only_the_exact_open_listing(app_factory: Any, gem_state: FakeGemState) -> None:
+    reverse = make_doc(3, "Reverse auction", "Services")
+    reverse["b_bid_number"] = "GEM/2026/R/123456"
+    gem_state.docs.extend(
+        [
+            make_doc(1, "Water plant", "Machinery"),
+            make_doc(2, "Water plant", "Machinery", end_at="2020-02-01T09:30:00Z"),
+            reverse,
+        ]
+    )
+    with TestClient(app_factory()) as client:
+        refresh(client)
+
+        def search(query: str) -> list[dict[str, Any]]:
+            result = client.post("/v1/search", json={"query": query}).json()
+            assert result["analysis_job"] is None
+            return list(result["candidates"])
+
+        for query in ["GEM/2026/B/7000001", "gem / 2026 / b / 7000001", r"GEM\/2026\/B\/7000001"]:
+            hits = search(query)
+            assert [hit["bid_number"] for hit in hits] == ["GEM/2026/B/7000001"]
+            assert hits[0]["hybrid_score"] == 1.0
+        assert [hit["bid_number"] for hit in search("gem/2026/r/123456")] == ["GEM/2026/R/123456"]
+        assert not search("GEM/2026/B/7000002")
+        assert not search("GEM/2026/B/9999999")
+        assert not search("GEM/2026/R/7000001")
+
+
 @pytest.mark.model
 @pytest.mark.skipif(not real_model_available(), reason="pinned embedding model not fetched")
 def test_real_model_acronym_and_semantic_search(app_factory: Any, gem_state: FakeGemState) -> None:

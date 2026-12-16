@@ -162,6 +162,9 @@ class Settings(BaseSettings):
     deep_read_max_age_hours: int = 24
     catalog_resume_max_age_hours: int = 24
     catalog_daily_refresh_hour_ist: int | None = Field(default=None, ge=-1, le=23)
+    catalog_incremental_minutes: int = Field(
+        default_factory=lambda data: 5 if data.get("app_env") == "production" else 0, ge=0, le=1440
+    )
 
     @property
     def daily_refresh_hour_ist(self) -> int | None:

@@ -335,6 +335,7 @@ class CatalogRun(StrictModel):
 class CatalogStatus(StrictModel):
     daily_refresh_hour_ist: int | None = Field(default=None, ge=0, le=23)
     last_successful_refresh_at: datetime | None
+    last_incremental_at: datetime | None = None
     open_tenders: int
     catalog_version: int
     index_version: str | None

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 import time
 from dataclasses import dataclass
 
 from app.db.database import Database, get_setting, iso, utcnow
+from app.gem.listing import normalize_bid_number
 from app.search.embedder import Embedder
 from app.search.fusion import fuse, max_fused_score
 from app.search.text import fts_match_expression, normalize_text
@@ -14,6 +16,7 @@ from app.search.vectors import VectorIndex
 
 LEXICAL_TOP = 200
 VECTOR_TOP = 200
+BID_NUMBER = re.compile(r"GEM/[0-9]{4}/[BR]/[0-9]+")
 
 
 @dataclass(frozen=True)
@@ -49,12 +52,16 @@ class SearchService:
 
     def search(self, query: str, limit: int) -> SearchResult:
         started = time.perf_counter()
+        # Bid numbers are identifiers, not semantic queries. The FTS bid_number
+        # column is unindexed. Reuse normal hydration for expiry and read state.
+        identifier = re.sub(r"\s*/\s*", "/", normalize_bid_number(query) or "")
+        exact = BID_NUMBER.fullmatch(identifier) is not None
         normalized = normalize_text(query)
         # Embed once outside the transaction. A refresh can publish while this runs.
         before = self._vectors.snapshot
         query_vector = (
             self._embedder.embed_query(normalized)
-            if self._embedder is not None and before and before.bid_numbers
+            if not exact and self._embedder is not None and before and before.bid_numbers
             else None
         )
         now = iso(utcnow())
@@ -68,9 +75,8 @@ class SearchService:
                 if snapshot and snapshot.catalog_version == version and query_vector is not None
                 else []
             )
-            lexical_ranked = self.lexical(conn, normalized)
-            fused = fuse(lexical_ranked, vector_ranked)
             top = max_fused_score()
+            fused = [(identifier, top)] if exact else fuse(self.lexical(conn, normalized), vector_ranked)
             hits: list[SearchHit] = []
             # Hydrate in fused order, skipping closed or expired rows.
             for start in range(0, len(fused), 100):

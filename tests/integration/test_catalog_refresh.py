@@ -371,3 +371,97 @@ def test_search_does_not_mix_generations_during_publish(
     assert service.search("Osmosis", 5).hits
     container.vectors.swap(replace(snapshot, catalog_version=2))
     assert service.search("doesnotmatchanything", 5).hits
+
+
+def test_incremental_keeps_unseen_rows_and_publishes_search_together(
+    client: TestClient, gem_state: FakeGemState
+) -> None:
+    from app.catalog.incremental import update_listings
+    from app.catalog.index import load_served_index
+    from app.db.database import utcnow
+
+    seed(gem_state, 30)
+    wait(client, start(client)["run_id"])
+    c = client.app.state.container
+    full = c.catalog.status().last_successful_refresh_at
+    gem_state.docs = [make_doc(1, "Transformer", "Electrical"), make_doc(50, "Solar lantern", "Lighting")]
+    now = utcnow()
+    assert client.portal.call(update_listings, c, now) == 2
+    assert search(client, "GEM/2026/B/7000000")
+    assert search(client, "Transformer")[0]["bid_number"] == "GEM/2026/B/7000001"
+    assert search(client, "Solar lantern")[0]["bid_number"] == "GEM/2026/B/7000050"
+    assert c.catalog.status().last_successful_refresh_at == full
+    assert c.catalog.status().open_tenders == 31
+    assert c.vectors.snapshot.catalog_version == 2
+    assert client.portal.call(update_listings, c, now) == 0
+    assert c.catalog.status().catalog_version == 2
+    assert load_served_index(c)
+    assert c.vectors.snapshot.catalog_version == 2
+    assert len(c.vectors.snapshot.positions) == 31
+    assert search(client, "Solar lantern")[0]["bid_number"] == "GEM/2026/B/7000050"
+    assert wait(client, start(client)["run_id"])["closed_count"] == 29
+    assert not search(client, "GEM/2026/B/7000000")
+    assert c.vectors.snapshot.catalog_version == 3
+    assert {path for _, path in gem_state.request_log} == {"/all-bids", "/all-bids-data"}
+
+
+def test_incremental_rechecks_extended_bid_outside_recent_pages(
+    client: TestClient, gem_state: FakeGemState, monkeypatch: Any
+) -> None:
+    from datetime import timedelta
+
+    from app.catalog import incremental
+    from app.db.database import iso, utcnow
+
+    now = utcnow()
+    old = make_doc(101, "Printer", "Equipment", end_at=iso(now - timedelta(minutes=5)))
+    gem_state.docs.append(old)
+    seed(gem_state, 25)
+    c = client.app.state.container
+    c.settings.gem_end_date_z_is_ist = False
+    wait(client, start(client)["run_id"])
+    assert not search(client, "GEM/2026/B/7000101")
+    old["final_end_date_sort"] = "2031-05-01T12:00:00Z"
+    monkeypatch.setattr(incremental, "CLOSING_PAGES", 1)
+    monkeypatch.setattr(incremental, "LATEST_PAGES", 1)
+    assert client.portal.call(incremental.update_listings, c, now) == 1
+    assert search(client, "GEM/2026/B/7000101")[0]["end_at"] == old["final_end_date_sort"]
+    assert c.catalog.status().open_tenders == 26
+
+
+def test_partial_update_never_publishes_on_failure_or_during_full_run(
+    client: TestClient, gem_state: FakeGemState, monkeypatch: Any
+) -> None:
+    import pytest
+
+    from app.api.models import CatalogRunMode
+    from app.catalog.incremental import update_listings
+    from app.db.database import get_setting, utcnow
+    from app.gem.listing import SchemaDriftError
+
+    seed(gem_state, 10)
+    c = client.app.state.container
+    wait(client, start(client)["run_id"])
+    original = c.vectors.snapshot
+    gem_state.malformed_list = True
+    with pytest.raises(SchemaDriftError):
+        client.portal.call(update_listings, c, utcnow())
+    gem_state.malformed_list = False
+    gem_state.docs.append(make_doc(61, "Books", "School"))
+
+    def broken(texts: list[str]) -> None:
+        raise RuntimeError("model unavailable")
+
+    with monkeypatch.context() as m:
+        m.setattr(c.embedder, "embed_documents", broken)
+        with pytest.raises(RuntimeError, match="model unavailable"):
+            client.portal.call(update_listings, c, utcnow())
+    assert c.vectors.snapshot is original
+    assert not search(client, "GEM/2026/B/7000061")
+    with c.db.read() as conn:
+        assert get_setting(conn, "last_incremental_at") is None
+    manual, _ = c.catalog.start(CatalogRunMode.refresh, str(uuid.uuid4()))
+    assert client.portal.call(update_listings, c, utcnow()) == 0
+    assert c.vectors.snapshot is original
+    client.portal.call(c.catalog.execute, manual.run_id)
+    assert search(client, "GEM/2026/B/7000061")

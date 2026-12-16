@@ -58,6 +58,7 @@ embedding model directory is missing, or the fake-GeM switch is on.
 | `GEM_EXTRA_APPROVED_HOSTS` | empty | Extra attachment hosts beyond the built-in GeM list |
 | `GEM_END_DATE_Z_IS_IST` | `true` | Treat GeM listing end dates ending in Z as IST wall-clock times. Keep explicit non-Z offsets |
 | `CATALOG_DAILY_REFRESH_HOUR_IST` | `5` in production, off elsewhere | Whole hour from 0 to 23. Set -1 to disable. A late worker catches up once per IST date |
+| `CATALOG_INCREMENTAL_MINUTES` | `5` in production, off elsewhere | Minimum minutes between listing checks while daily refresh is enabled. Zero disables incremental updates. Full refreshes have priority. |
 | `GEM_ALLOW_INSECURE_TEST_HOSTS` | `false` | Allows `http://127.0.0.1` for the fake GeM; refused in production |
 
 ## Documents and OCR
