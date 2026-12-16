@@ -42,6 +42,7 @@ it.each([
     scheme,
     android: {
       package: appId,
+      predictiveBackGestureEnabled: false,
       allowBackup: false,
       intentFilters: [
         {

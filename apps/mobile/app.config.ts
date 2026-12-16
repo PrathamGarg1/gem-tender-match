@@ -4,7 +4,7 @@ type AppEnv = 'development' | 'preview' | 'production';
 
 const APP_ENV = (process.env.APP_ENV ?? 'development') as AppEnv;
 const VERSION = process.env.APP_VERSION ?? '1.2.0';
-const ANDROID_VERSION_CODE = Number(process.env.ANDROID_VERSION_CODE ?? '2026121504');
+const ANDROID_VERSION_CODE = Number(process.env.ANDROID_VERSION_CODE ?? '2026121505');
 // Play limits versionCode across all tracks for one package.
 const PLAY_VERSION_CODE_LIMIT = 2_100_000_000;
 const IOS_BUILD_NUMBER = process.env.IOS_BUILD_NUMBER ?? '1';
@@ -113,7 +113,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       backgroundImage: './assets/adaptive-background.png',
       backgroundColor: '#1D9E55',
     },
-    predictiveBackGestureEnabled: true,
+    // Let the router consume Back on nested screens before Android backgrounds the task.
+    predictiveBackGestureEnabled: false,
     allowBackup: false,
     permissions: ['android.permission.POST_NOTIFICATIONS'],
     blockedPermissions: [
