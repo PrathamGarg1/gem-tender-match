@@ -1,3 +1,5 @@
+import { Bookmark } from './Library';
+import { Rise } from './Tour';
 import { View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { LabelledRequirement, Recommendation } from '@onbusiness/api-client';
@@ -52,18 +54,28 @@ function Fact({ label, value }: { label: string; value: string }) {
 
 export function RecommendationCard({
   rec,
+  limit,
   rank,
   rulesOnly = false,
   onOpen,
 }: {
   rec: Recommendation;
+  limit: number | null;
   rank: number;
   rulesOnly?: boolean;
   onOpen: (bid: string) => void;
 }) {
   const { colors, spacing, radius } = useTheme();
+  const required =
+    rec.emd?.status === 'found' &&
+    rec.emd.key === 'emd_amount' &&
+    typeof rec.emd.normalized === 'number' &&
+    rec.emd.normalized >= 0
+      ? rec.emd.normalized
+      : null;
+  const within = required !== null && limit !== null && required <= limit;
   return (
-    <Card>
+    <Card style={{ borderWidth: 0, padding: 6, backgroundColor: 'transparent' }}>
       <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md }}>
         <View
           accessibilityLabel={
@@ -103,7 +115,57 @@ export function RecommendationCard({
             </AppText>
           ) : null}
         </View>
+        <Bookmark item={rec} />
       </View>
+      {required !== null && limit !== null ? (
+        <Rise>
+          <View
+            style={{
+              backgroundColor: within ? colors.primarySubtle : colors.cautionSubtle,
+              padding: 15,
+              borderRadius: 18,
+              gap: 9,
+            }}
+          >
+            <View style={{ flexDirection: 'row', gap: 10, alignItems: 'baseline' }}>
+              <View style={{ flex: 1, gap: 4 }}>
+                <AppText variant="caption">Required EMD</AppText>
+                <AppText variant="title">{formatInr(required)}</AppText>
+              </View>
+              <View style={{ alignItems: 'flex-end', gap: 4 }}>
+                <AppText variant="caption">Your limit</AppText>
+                <AppText variant="label">{formatInr(limit)}</AppText>
+              </View>
+            </View>
+            <View style={{ flexDirection: 'row', gap: 2 }}>
+              {Array.from({ length: 32 }, (_, i) => (
+                <View
+                  key={i}
+                  style={{
+                    height: 21,
+                    flex: 1,
+                    borderRadius: 3,
+                    backgroundColor:
+                      i < Math.round((required * 32) / Math.max(1, limit))
+                        ? within
+                          ? colors.primary
+                          : colors.danger
+                        : colors.borderStrong,
+                    opacity: i < Math.round((required * 32) / Math.max(1, limit)) ? 1 : 0.24,
+                  }}
+                />
+              ))}
+            </View>
+            <AppText variant="label" tone={within ? 'accent' : 'danger'}>
+              {required === limit
+                ? 'At your EMD limit'
+                : formatInr(Math.abs(required - limit)) +
+                  (within ? ' below' : ' above') +
+                  ' your EMD limit'}
+            </AppText>
+          </View>
+        </Rise>
+      ) : null}
       {rec.headline && !rec.title.toLowerCase().includes(rec.headline.trim().toLowerCase()) ? (
         <AppText variant="body">{rec.headline}</AppText>
       ) : null}

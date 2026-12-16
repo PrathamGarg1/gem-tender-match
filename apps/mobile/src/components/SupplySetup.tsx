@@ -15,7 +15,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { INDIAN_STATES_AND_UTS, type LocalSellerPreferences } from '@onbusiness/shared-types';
 import { cleanLabel, directorySize, normal, suggest } from '../directory';
-import { SellerBrand } from './SellerBrand';
+import { Welcome, Counts } from './Tour';
+import { useContext } from 'react';
 import { picks } from '../products';
 import { saveSupplies } from '../storage';
 import { useReducedMotion, useTheme } from '../theme';
@@ -47,6 +48,7 @@ export function ProductTile({
   onPress: () => void;
   checked?: boolean;
 }) {
+  const counts = useContext(Counts);
   const pic = picks.find((p) => p.name === name);
   const { colors } = useTheme();
   return (
@@ -60,7 +62,7 @@ export function ProductTile({
     >
       <View
         style={{
-          aspectRatio: 1.14,
+          aspectRatio: 1.03,
           backgroundColor: pic?.color ?? productColors.custom,
           borderRadius: 20,
           borderWidth: 2,
@@ -72,7 +74,11 @@ export function ProductTile({
         {pic ? (
           <Image source={pic.image} style={{ width: '85%', height: '83%' }} resizeMode="contain" />
         ) : (
-          <Ionicons name="cube-outline" color={productColors.customInk} size={36} />
+          <Image
+            source={illustrations[1]}
+            resizeMode="contain"
+            style={{ width: '83%', height: '82%' }}
+          />
         )}
         {checked && (
           <View
@@ -97,6 +103,16 @@ export function ProductTile({
       >
         {name}
       </AppText>
+      <AppText
+        tone="secondary"
+        style={{ fontSize: 12.5, marginTop: -5, textAlign: 'center', lineHeight: 16 }}
+      >
+        {pic
+          ? counts[name] === undefined
+            ? ''
+            : counts[name].toLocaleString('en-IN') + (counts[name] === 1 ? ' tender' : ' tenders')
+          : 'Your item'}
+      </AppText>
     </Pressable>
   );
 }
@@ -111,7 +127,7 @@ export function SupplySetup({
   onDone: (names: string[]) => void;
 }) {
   const { colors } = useTheme();
-  const [step, setStep] = useState(0);
+  const [step, setStep] = useState(existing === null ? -1 : 0);
   const [products, setProducts] = useState(existing || []);
   const [states, setStates] = useState(profile.service_states);
   const [mse, setMse] = useState(profile.mse);
@@ -203,8 +219,10 @@ export function SupplySetup({
         gap: 10,
         borderWidth: 1,
         borderRadius: 17,
-        borderColor: checked ? colors.primary : colors.border,
-        backgroundColor: checked || pressed ? colors.primarySubtle : colors.surface,
+        borderColor: checked || id === 'custom-add' ? colors.primary : 'transparent',
+        borderBottomColor: checked || id === 'custom-add' ? colors.primary : colors.border,
+        backgroundColor:
+          checked || pressed || id === 'custom-add' ? colors.primarySubtle : colors.background,
       })}
     >
       <View style={{ flex: 1 }}>
@@ -222,8 +240,20 @@ export function SupplySetup({
       />
     </Pressable>
   );
-  const chips = step ? states : products;
+  const chips = step ? states : [];
   const showPicks = picks.filter((x) => !q || normal(x.name + ' ' + x.aliases).includes(q));
+  const tiles = q
+    ? showPicks.map((p) => p.name)
+    : [...products, ...picks.filter((p) => !has(p.name)).map((p) => p.name)];
+  if (step < 0)
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
+        <Welcome start={() => open(0)} skip={() => void save(true)} />
+        {error && (
+          <Banner tone="danger" message="Could not save on this device. Please try again." />
+        )}
+      </SafeAreaView>
+    );
   const local = INDIAN_STATES_AND_UTS.filter((s) => normal(s).includes(q));
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
@@ -232,21 +262,24 @@ export function SupplySetup({
         style={{ flex: 1, width: '100%', maxWidth: 600, alignSelf: 'center' }}
       >
         <View style={{ paddingHorizontal: 18, gap: 8, flexDirection: 'row', alignItems: 'center' }}>
-          {step > 0 ? (
-            <Pressable
-              accessibilityLabel="Previous step"
-              accessibilityRole="button"
-              onPress={() => open(step - 1)}
-              style={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}
-            >
-              <Ionicons name="arrow-back" size={22} color={colors.textPrimary} />
-            </Pressable>
-          ) : (
-            <SellerBrand compact />
-          )}
-          <View style={{ flex: 1 }} />
-          <AppText variant="caption" tone="secondary">
-            {step + 1} of 4
+          <Pressable
+            accessibilityLabel="Previous step"
+            accessibilityRole="button"
+            onPress={() => (step === 0 && existing !== null ? onDone(existing) : open(step - 1))}
+            style={{ width: 44, height: 48, justifyContent: 'center' }}
+          >
+            <Ionicons name="arrow-back" size={23} color={colors.textPrimary} />
+          </Pressable>
+          <AppText
+            style={{
+              fontSize: 17,
+              fontWeight: '600',
+              textAlign: 'center',
+              flex: 1,
+              letterSpacing: -0.45,
+            }}
+          >
+            {['Your products', 'Delivery areas', 'MSE registration', 'Startup exemption'][step]}
           </AppText>
           <AppButton
             label={existing === null ? (step === 0 ? 'Skip' : 'Finish later') : 'Cancel'}
@@ -293,7 +326,7 @@ export function SupplySetup({
                 }}
               >
                 <Image
-                  style={{ width: 170, height: 144 }}
+                  style={{ width: 170, height: 155 }}
                   resizeMode="contain"
                   source={illustrations[step - 1]}
                 />
@@ -303,9 +336,18 @@ export function SupplySetup({
               <AppText
                 variant="display"
                 accessibilityRole="header"
-                style={{ letterSpacing: -1.05, flex: 1 }}
+                style={{
+                  fontSize: 31,
+                  lineHeight: 34,
+                  fontWeight: '700',
+                  letterSpacing: -1.6,
+                  flex: 1,
+                }}
               >
-                {panel[step]}
+                {panel[step]!.slice(0, -1)}
+                <AppText style={{ color: colors.primary, fontSize: 31, fontWeight: '700' }}>
+                  ?
+                </AppText>
               </AppText>
               {step === 1 && (
                 <Image
@@ -316,7 +358,11 @@ export function SupplySetup({
               )}
             </View>
             <AppText variant="callout" tone="secondary">
-              {hints[step]}
+              {step === 0
+                ? 'Pick a picture, search ' +
+                  directorySize.toLocaleString('en-IN') +
+                  ' GeM names or add your own.'
+                : hints[step]}
             </AppText>
             {step < 2 ? (
               <>
@@ -328,7 +374,7 @@ export function SupplySetup({
                     paddingHorizontal: 14,
                     backgroundColor: colors.surface,
                     borderRadius: 26,
-                    borderColor: colors.borderStrong,
+                    borderColor: q ? colors.primary : colors.border,
                     borderWidth: 1,
                   }}
                 >
@@ -410,13 +456,7 @@ export function SupplySetup({
                         'custom-add',
                         'Use your exact wording',
                       )}
-                    {!q ? (
-                      <AppText variant="caption" tone="secondary">
-                        {directorySize.toLocaleString('en-IN')} GeM product and service names
-                        available in search
-                      </AppText>
-                    ) : null}
-                    {showPicks.length > 0 && (
+                    {tiles.length > 0 && (
                       <View
                         style={{
                           flexDirection: 'row',
@@ -425,12 +465,12 @@ export function SupplySetup({
                           justifyContent: 'flex-start',
                         }}
                       >
-                        {showPicks.map((pic) => (
-                          <View key={pic.name} style={{ width: '33.33%', paddingHorizontal: 4 }}>
+                        {tiles.map((name) => (
+                          <View key={name} style={{ width: '33.33%', paddingHorizontal: 4 }}>
                             <ProductTile
-                              name={pic.name}
-                              checked={has(pic.name)}
-                              onPress={() => toggle(pic.name)}
+                              name={name}
+                              checked={has(name)}
+                              onPress={() => toggle(name)}
                             />
                           </View>
                         ))}
@@ -501,6 +541,7 @@ export function SupplySetup({
           }}
         >
           <AppButton
+            kind="ink"
             testID="supply-next"
             icon="arrow-forward"
             style={{ borderRadius: 34, minHeight: 54 }}
@@ -510,15 +551,24 @@ export function SupplySetup({
                 : step === 0 && canAdd
                   ? 'Add and continue'
                   : step === 0 && products.length
-                    ? 'Continue · ' + products.length + ' selected'
+                    ? 'Continue'
                     : step === 1 && !states.length
                       ? 'Continue with All India'
-                      : 'Continue'
+                      : step === 1 && states.length
+                        ? 'Continue · ' + states.length + ' selected'
+                        : 'Continue'
             }
             disabled={step === 0 && clean.length === 1}
             busy={busy}
             onPress={next}
           />
+          {step === 0 && !q && (
+            <AppText variant="caption" tone="secondary" style={{ textAlign: 'center' }}>
+              {products.length
+                ? products.length + ' selected · Change anytime'
+                : 'Optional · You can add more later'}
+            </AppText>
+          )}
         </View>
       </KeyboardAvoidingView>
     </SafeAreaView>

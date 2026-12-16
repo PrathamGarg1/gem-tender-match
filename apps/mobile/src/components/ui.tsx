@@ -1,3 +1,4 @@
+import { productColors } from '@onbusiness/design-tokens';
 import { useEffect, useRef, type ReactNode } from 'react';
 import {
   ActivityIndicator,
@@ -50,10 +51,17 @@ export function AppText({
   );
 }
 
-type ButtonKind = 'primary' | 'positive' | 'secondary' | 'danger' | 'ghost';
+type ButtonKind = 'ink' | 'primary' | 'positive' | 'secondary' | 'danger' | 'ghost';
 
 function buttonColors(kind: ButtonKind, c: ColorTokens) {
   switch (kind) {
+    case 'ink':
+      return {
+        bg: productColors.ink,
+        pressed: productColors.inkPressed,
+        fg: productColors.paper,
+        border: productColors.ink,
+      };
     case 'primary':
       return { bg: c.primary, pressed: c.primaryPressed, fg: c.onPrimary, border: c.primary };
     case 'positive':
@@ -102,10 +110,11 @@ export function AppButton({
       onPress={onPress}
       style={({ pressed }) => [
         {
-          minHeight: Math.max(minTouch, 48),
+          minHeight: kind === 'ink' ? 56 : Math.max(minTouch, 48),
           paddingHorizontal: spacing.md,
           paddingVertical: spacing.sm,
-          borderRadius: radius.md,
+          borderRadius: kind === 'ink' ? 36 : radius.md,
+
           borderWidth: 1,
           borderColor: inactive ? colors.disabledSurface : palette.border,
           backgroundColor: inactive
@@ -113,7 +122,7 @@ export function AppButton({
             : pressed
               ? palette.pressed
               : palette.bg,
-          flexDirection: 'row',
+          flexDirection: kind === 'ink' ? 'row-reverse' : 'row',
           alignItems: 'center',
           justifyContent: 'center',
           gap: spacing.sm,

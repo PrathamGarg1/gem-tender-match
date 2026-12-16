@@ -15,7 +15,9 @@ function RootStack() {
       <StatusBar style={dark ? 'light' : 'dark'} />
       <Stack
         screenOptions={{
-          headerStyle: { backgroundColor: colors.surface },
+          headerTitleAlign: 'center',
+          headerShadowVisible: false,
+          headerStyle: { backgroundColor: colors.background },
           headerTintColor: colors.primary,
           headerTitleStyle: { color: colors.textPrimary },
           contentStyle: { backgroundColor: colors.background },
@@ -23,7 +25,7 @@ function RootStack() {
         }}
       >
         <Stack.Screen name="index" options={{ title: 'OnBusiness Tenders', headerShown: false }} />
-        <Stack.Screen name="results" options={{ title: 'Matching tenders' }} />
+        <Stack.Screen name="results" options={{ title: 'Search results' }} />
         <Stack.Screen
           name="preferences"
           options={{
@@ -31,8 +33,8 @@ function RootStack() {
             presentation: 'modal',
           }}
         />
-        <Stack.Screen name="analysis/[jobId]" options={{ title: 'Best matches' }} />
-        <Stack.Screen name="tender/[bid]" options={{ title: 'Tender detail' }} />
+        <Stack.Screen name="analysis/[jobId]" options={{ title: 'Your shortlist' }} />
+        <Stack.Screen name="tender/[bid]" options={{ title: 'Tender details' }} />
         <Stack.Screen name="settings" options={{ title: 'Settings and privacy' }} />
       </Stack>
     </>

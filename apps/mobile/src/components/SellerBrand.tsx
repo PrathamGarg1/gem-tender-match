@@ -2,7 +2,7 @@ import { Image, View } from 'react-native';
 
 // The parakeet and wordmark should stay recognisable on launch, setup and return visits.
 export function SellerBrand({ compact = false }: { compact?: boolean }) {
-  const size = compact ? 32 : 42;
+  const size = compact ? 29 : 36;
   return (
     <View
       testID="seller-brand"
@@ -11,11 +11,6 @@ export function SellerBrand({ compact = false }: { compact?: boolean }) {
       accessibilityLabel="OnBusiness"
       style={{ flexDirection: 'row', flexShrink: 1, alignItems: 'center', gap: 8 }}
     >
-      <Image
-        source={require('../../assets/notification-large.png')}
-        style={{ width: size, height: size }}
-        accessible={false}
-      />
       <Image
         source={require('../../assets/supply/brand.png')}
         resizeMode="contain"

@@ -42,7 +42,7 @@ it('starts one document job and ranks only after a valid final submit', async ()
   await fireEvent.changeText(screen.getByTestId('emd-input'), '10000000001');
   expect(screen.getByTestId('prefs-submit')).toBeDisabled();
   await fireEvent.changeText(screen.getByTestId('emd-input'), '25,000');
-  await fireEvent.press(screen.getByLabelText('Add turnover and experience (optional)'));
+  expect(screen.getByTestId('turnover-input')).toBeTruthy();
   await fireEvent.changeText(screen.getByTestId('turnover-input'), '10000001');
   expect(screen.getByTestId('prefs-submit')).toBeDisabled();
   await fireEvent.changeText(screen.getByTestId('turnover-input'), '35');

@@ -9,6 +9,7 @@ from app.api.errors import ApiException
 from app.api.models import ErrorEnvelope, TenderDetail, TenderFeedResponse
 from app.container import Container
 from app.db.database import iso, utcnow
+from app.db.products import product_counts
 from app.db.tenders import catalog_meta, feed_page
 
 router = APIRouter(prefix="/v1/tenders", tags=["tenders"])
@@ -35,8 +36,13 @@ def list_tenders(
         except (ValueError, TypeError) as exc:
             raise ApiException(400, "invalid_cursor", "The cursor is invalid.") from exc
         version, refreshed = catalog_meta(conn)
+        counts = product_counts(container.db, conn, version) if not cursor and limit > 1 else None
     return TenderFeedResponse(
-        items=items, next_cursor=next_cursor, catalog_version=version, last_refreshed_at=refreshed
+        product_counts=counts,
+        items=items,
+        next_cursor=next_cursor,
+        catalog_version=version,
+        last_refreshed_at=refreshed,
     )
 
 

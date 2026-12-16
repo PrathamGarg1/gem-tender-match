@@ -1,14 +1,11 @@
+import { Bookmark } from '../../src/components/Library';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ScrollView, View, RefreshControl, Alert, Platform, AppState } from 'react-native';
+import { ScrollView, View, RefreshControl, AppState } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
-import * as WebBrowser from 'expo-web-browser';
+import { openUrl } from '../../src/document';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { ApiClientError, type EvidenceReference, type TenderDetail } from '@onbusiness/api-client';
-import {
-  friendlyError,
-  formatIst,
-  isDocumentUrl,
-  READ_STATUS_LABELS,
-} from '@onbusiness/shared-types';
+import { friendlyError, formatIst, READ_STATUS_LABELS } from '@onbusiness/shared-types';
 import { useApi } from '../../src/api';
 import { requirementText } from '../../src/components/RecommendationCard';
 import { StatusPill } from '../../src/components/StatusPill';
@@ -38,16 +35,6 @@ function termPriority(key: string) {
   if (key.startsWith('emd_schedule_')) return 0;
   const i = KEY_TERMS.indexOf(key);
   return i < 0 ? KEY_TERMS.length : i;
-}
-
-function openUrl(url: string) {
-  if (!isDocumentUrl(url, __DEV__ || Platform.OS === 'web')) {
-    Alert.alert('Unable to open document', 'This link is not a recognised GeM document address.');
-    return;
-  }
-  void WebBrowser.openBrowserAsync(url).catch(() =>
-    Alert.alert('Unable to open document', 'Check your connection and try again.'),
-  );
 }
 
 function EvidenceToggle({
@@ -249,249 +236,272 @@ export default function TenderDetailScreen() {
   const visibleTerms = Math.max(7, facts.filter((r) => r.status === 'conflict').length);
   const flags = detail.flags;
   return (
-    <ScrollView
-      testID="detail-scroll"
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load()} />}
-      contentContainerStyle={{
-        width: '100%',
-        maxWidth: 760,
-        alignSelf: 'center',
-        padding: spacing.md,
-        gap: spacing.md,
-        paddingBottom: spacing.xxl,
-      }}
-    >
-      {error ? (
-        <Banner
-          tone="danger"
-          message={error}
-          action={{ label: 'Retry', onPress: () => void load() }}
-        />
-      ) : null}
-      {!s.is_open ? (
-        <Banner
-          tone="info"
-          title="Bidding closed"
-          message="This tender is no longer accepting bids."
-        />
-      ) : null}
-      <Card>
-        <AppText variant="label" tone="accent" selectable>
-          {s.bid_number}
-        </AppText>
-        <AppText variant="title" accessibilityRole="header">
-          {s.title}
-        </AppText>
-        <AppText variant="callout" tone="secondary">
-          {[
-            s.quantity !== null ? `Quantity ${s.quantity}` : null,
-            [s.ministry, s.department].filter(Boolean).join(' · ') || null,
-            place ? `${place.city}, ${place.state}` : null,
-          ]
-            .filter(Boolean)
-            .join('\n')}
-        </AppText>
-        <AppText variant="label">
-          {s.end_at
-            ? (s.is_open ? 'Closes ' : 'Closed ') + formatIst(s.end_at)
-            : 'Closing date not listed'}
-        </AppText>
-        {emd ? <AppText variant="callout">{`EMD ${requirementText(emd)}`}</AppText> : null}
-        <View
-          style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' }}
-        >
-          {detail.read_status !== 'incomplete' &&
-          detail.read_status !== 'failed' &&
-          detail.read_status !== 'not_read' ? (
-            <StatusPill status={detail.read_status} />
-          ) : null}
-          {detail.checked_at ? (
-            <AppText
-              variant="caption"
-              tone="secondary"
-            >{`Checked ${formatIst(detail.checked_at)}`}</AppText>
-          ) : null}
-        </View>
+    <SafeAreaView style={{ flex: 1 }} edges={['bottom', 'left', 'right']}>
+      <ScrollView
+        testID="detail-scroll"
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load()} />}
+        contentContainerStyle={{
+          width: '100%',
+          maxWidth: 760,
+          alignSelf: 'center',
+          padding: spacing.md,
+          gap: spacing.md,
+          paddingBottom: spacing.xxl,
+        }}
+      >
+        {error ? (
+          <Banner
+            tone="danger"
+            message={error}
+            action={{ label: 'Retry', onPress: () => void load() }}
+          />
+        ) : null}
+        {!s.is_open ? (
+          <Banner
+            tone="info"
+            title="Bidding closed"
+            message="This tender is no longer accepting bids."
+          />
+        ) : null}
+        <Card style={{ padding: 2, borderWidth: 0, backgroundColor: 'transparent' }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            <AppText variant="label" tone="accent" style={{ flex: 1 }} selectable>
+              {s.bid_number}
+            </AppText>
+            <Bookmark item={s} />
+          </View>
+          <AppText
+            style={{ fontSize: 29, lineHeight: 32, letterSpacing: -1.35, fontWeight: '700' }}
+            accessibilityRole="header"
+          >
+            {s.title}
+          </AppText>
+          <AppText variant="callout" tone="secondary">
+            {[
+              s.quantity !== null ? `Quantity ${s.quantity}` : null,
+              [s.ministry, s.department].filter(Boolean).join(' · ') || null,
+              place ? `${place.city}, ${place.state}` : null,
+            ]
+              .filter(Boolean)
+              .join('\n')}
+          </AppText>
+          <AppText variant="label">
+            {s.end_at
+              ? (s.is_open ? 'Closes ' : 'Closed ') + formatIst(s.end_at)
+              : 'Closing date not listed'}
+          </AppText>
+          {emd ? <AppText variant="callout">{`EMD ${requirementText(emd)}`}</AppText> : null}
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: spacing.sm,
+              flexWrap: 'wrap',
+            }}
+          >
+            {detail.read_status !== 'incomplete' &&
+            detail.read_status !== 'failed' &&
+            detail.read_status !== 'not_read' ? (
+              <StatusPill status={detail.read_status} />
+            ) : null}
+            {detail.checked_at ? (
+              <AppText
+                variant="caption"
+                tone="secondary"
+              >{`Checked ${formatIst(detail.checked_at)}`}</AppText>
+            ) : null}
+          </View>
+        </Card>
+
+        {!read && !flags.stale && detail.read_status === 'not_read' ? (
+          <Banner
+            testID="not-read"
+            tone="info"
+            title={READ_STATUS_LABELS[detail.read_status]}
+            message="Documents for this tender are read when it is part of an analysis. Listing details are shown meanwhile."
+          />
+        ) : null}
+        {flags.stale ? (
+          <Banner
+            tone="caution"
+            title="Earlier bid version"
+            message="These details come from an older read. Use the current PDF to check the terms."
+            action={{
+              label: showEarlier ? 'Hide earlier details' : 'View earlier details',
+              onPress: () => setShowEarlier(!showEarlier),
+            }}
+          />
+        ) : null}
+        {!flags.stale || showEarlier ? (
+          <>
+            {detail.conflicts.map((c) => {
+              const auction = c.field === 'Closing time' && s.bid_number.includes('/R/');
+              const label = detail.requirements.find((r) => r.key === c.field)?.label ?? c.field;
+              return (
+                <Banner
+                  key={c.field}
+                  tone={auction ? 'info' : 'caution'}
+                  title={
+                    auction
+                      ? 'Reverse auction'
+                      : c.field === 'Item breakdown'
+                        ? 'Check item quantities'
+                        : 'Sources disagree'
+                  }
+                  message={
+                    auction
+                      ? 'The auction and original bid have separate closing times. ' +
+                        c.values.join(' · ')
+                      : c.field === 'Item breakdown'
+                        ? 'The total matches, but the documents split the items differently.'
+                        : `${label} differs. ${c.values.join(' vs ')}`
+                  }
+                />
+              );
+            })}
+            {detail.special.length > 0 ? (
+              <Card>
+                <SectionTitle>Check before bidding</SectionTitle>
+                {detail.special.map((sp, i) => (
+                  <Fact
+                    key={`${i}-${sp.point}`}
+                    label={sp.severity === 'rejection_risk' ? 'Rejection risk' : 'Important'}
+                    value={sp.point}
+                    ids={sp.evidence_ids}
+                    evidence={evidence}
+                    conflict={sp.severity === 'rejection_risk'}
+                  />
+                ))}
+              </Card>
+            ) : null}
+
+            {itemGroups.length > 1 ? (
+              <AppText variant="callout" tone="secondary">
+                These lists can cover the same order. Compare quantities before quoting.
+              </AppText>
+            ) : null}
+            {itemGroups.map(({ title, items }) => (
+              <Card key={title}>
+                <SectionTitle>{title}</SectionTitle>
+                {items.slice(0, rowsShown).map((item, i) => (
+                  <Fact
+                    key={`${item.name}-${i}`}
+                    label={item.source === 'boq' ? 'Schedule item' : 'Item'}
+                    value={[
+                      item.name,
+                      item.quantity !== null
+                        ? item.quantity.toLocaleString('en-IN', { maximumFractionDigits: 6 }) +
+                          (item.unit ? ' ' + item.unit : '')
+                        : null,
+                      item.delivery_days != null
+                        ? 'Delivery in ' +
+                          item.delivery_days +
+                          (item.delivery_days === 1 ? ' day' : ' days')
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                    ids={item.evidence_ids}
+                    evidence={evidence}
+                  />
+                ))}
+                {items.length > rowsShown ? (
+                  <AppButton
+                    label="Show more items"
+                    kind="ghost"
+                    onPress={() => setRowsShown((n) => n + 20)}
+                  />
+                ) : null}
+              </Card>
+            ))}
+
+            {detail.places.length > 0 ? (
+              <Card>
+                <SectionTitle>Delivery places</SectionTitle>
+                {detail.places.map((p, i) => (
+                  <Fact
+                    key={`${p.city}-${i}`}
+                    label="Place"
+                    value={[p.city, p.state, p.pincode].filter(Boolean).join(', ')}
+                    ids={p.evidence_ids}
+                    evidence={evidence}
+                  />
+                ))}
+              </Card>
+            ) : null}
+
+            {facts.length > 0 ? (
+              <Card>
+                <SectionTitle>Eligibility and terms</SectionTitle>
+                {(moreTerms ? facts : facts.slice(0, visibleTerms)).map((r) => (
+                  <Fact
+                    key={r.key}
+                    label={r.label}
+                    value={requirementText(r)}
+                    ids={r.evidence_ids}
+                    evidence={evidence}
+                    conflict={r.status === 'conflict'}
+                  />
+                ))}
+                {facts.length > visibleTerms ? (
+                  <AppButton
+                    kind="ghost"
+                    icon={moreTerms ? 'chevron-up' : 'chevron-down'}
+                    label={moreTerms ? 'Show key terms' : 'View all ' + facts.length + ' terms'}
+                    onPress={() => setMoreTerms(!moreTerms)}
+                  />
+                ) : null}
+              </Card>
+            ) : null}
+
+            {detail.attachments.length > 0 ? (
+              <Card>
+                <SectionTitle>Documents</SectionTitle>
+                {detail.attachments.map((a) => (
+                  <View key={a.file_id} style={{ gap: spacing.xxs }}>
+                    <AppText variant="callout">
+                      {a.file_name ?? (a.role === 'main' ? 'Main tender document' : 'Attachment')}
+                    </AppText>
+                    <AppText variant="caption" tone="secondary">
+                      {[
+                        a.file_type?.toUpperCase(),
+                        a.page_count !== null ? `${a.page_count} pages` : null,
+                        a.ocr_page_count ? `${a.ocr_page_count} read by OCR` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </AppText>
+                    <AppButton
+                      kind="ghost"
+                      icon="open-outline"
+                      label="Open original"
+                      onPress={() => openUrl(a.original_url)}
+                    />
+                  </View>
+                ))}
+              </Card>
+            ) : null}
+          </>
+        ) : null}
+      </ScrollView>
+      <View
+        style={{
+          paddingHorizontal: 18,
+          paddingVertical: 8,
+          width: '100%',
+          maxWidth: 760,
+          alignSelf: 'center',
+        }}
+      >
         {detail.main_pdf_url ? (
           <AppButton
-            kind="secondary"
+            kind="ink"
             icon="open-outline"
             label="Open original tender PDF"
             onPress={() => openUrl(detail.main_pdf_url!)}
           />
         ) : null}
-      </Card>
-
-      {!read && !flags.stale && detail.read_status === 'not_read' ? (
-        <Banner
-          testID="not-read"
-          tone="info"
-          title={READ_STATUS_LABELS[detail.read_status]}
-          message="Documents for this tender are read when it is part of an analysis. Listing details are shown meanwhile."
-        />
-      ) : null}
-      {flags.stale ? (
-        <Banner
-          tone="caution"
-          title="Earlier bid version"
-          message="These details come from an older read. Use the current PDF to check the terms."
-          action={{
-            label: showEarlier ? 'Hide earlier details' : 'View earlier details',
-            onPress: () => setShowEarlier(!showEarlier),
-          }}
-        />
-      ) : null}
-      {!flags.stale || showEarlier ? (
-        <>
-          {detail.conflicts.map((c) => {
-            const auction = c.field === 'Closing time' && s.bid_number.includes('/R/');
-            const label = detail.requirements.find((r) => r.key === c.field)?.label ?? c.field;
-            return (
-              <Banner
-                key={c.field}
-                tone={auction ? 'info' : 'caution'}
-                title={
-                  auction
-                    ? 'Reverse auction'
-                    : c.field === 'Item breakdown'
-                      ? 'Check item quantities'
-                      : 'Sources disagree'
-                }
-                message={
-                  auction
-                    ? 'The auction and original bid have separate closing times. ' +
-                      c.values.join(' · ')
-                    : c.field === 'Item breakdown'
-                      ? 'The total matches, but the documents split the items differently.'
-                      : `${label} differs. ${c.values.join(' vs ')}`
-                }
-              />
-            );
-          })}
-          {detail.special.length > 0 ? (
-            <Card>
-              <SectionTitle>Check before bidding</SectionTitle>
-              {detail.special.map((sp, i) => (
-                <Fact
-                  key={`${i}-${sp.point}`}
-                  label={sp.severity === 'rejection_risk' ? 'Rejection risk' : 'Important'}
-                  value={sp.point}
-                  ids={sp.evidence_ids}
-                  evidence={evidence}
-                  conflict={sp.severity === 'rejection_risk'}
-                />
-              ))}
-            </Card>
-          ) : null}
-
-          {itemGroups.length > 1 ? (
-            <AppText variant="callout" tone="secondary">
-              These lists can cover the same order. Compare quantities before quoting.
-            </AppText>
-          ) : null}
-          {itemGroups.map(({ title, items }) => (
-            <Card key={title}>
-              <SectionTitle>{title}</SectionTitle>
-              {items.slice(0, rowsShown).map((item, i) => (
-                <Fact
-                  key={`${item.name}-${i}`}
-                  label={item.source === 'boq' ? 'Schedule item' : 'Item'}
-                  value={[
-                    item.name,
-                    item.quantity !== null
-                      ? item.quantity.toLocaleString('en-IN', { maximumFractionDigits: 6 }) +
-                        (item.unit ? ' ' + item.unit : '')
-                      : null,
-                    item.delivery_days != null
-                      ? 'Delivery in ' +
-                        item.delivery_days +
-                        (item.delivery_days === 1 ? ' day' : ' days')
-                      : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                  ids={item.evidence_ids}
-                  evidence={evidence}
-                />
-              ))}
-              {items.length > rowsShown ? (
-                <AppButton
-                  label="Show more items"
-                  kind="ghost"
-                  onPress={() => setRowsShown((n) => n + 20)}
-                />
-              ) : null}
-            </Card>
-          ))}
-
-          {detail.places.length > 0 ? (
-            <Card>
-              <SectionTitle>Delivery places</SectionTitle>
-              {detail.places.map((p, i) => (
-                <Fact
-                  key={`${p.city}-${i}`}
-                  label="Place"
-                  value={[p.city, p.state, p.pincode].filter(Boolean).join(', ')}
-                  ids={p.evidence_ids}
-                  evidence={evidence}
-                />
-              ))}
-            </Card>
-          ) : null}
-
-          {facts.length > 0 ? (
-            <Card>
-              <SectionTitle>Eligibility and terms</SectionTitle>
-              {(moreTerms ? facts : facts.slice(0, visibleTerms)).map((r) => (
-                <Fact
-                  key={r.key}
-                  label={r.label}
-                  value={requirementText(r)}
-                  ids={r.evidence_ids}
-                  evidence={evidence}
-                  conflict={r.status === 'conflict'}
-                />
-              ))}
-              {facts.length > visibleTerms ? (
-                <AppButton
-                  kind="ghost"
-                  icon={moreTerms ? 'chevron-up' : 'chevron-down'}
-                  label={moreTerms ? 'Show key terms' : 'View all ' + facts.length + ' terms'}
-                  onPress={() => setMoreTerms(!moreTerms)}
-                />
-              ) : null}
-            </Card>
-          ) : null}
-
-          {detail.attachments.length > 0 ? (
-            <Card>
-              <SectionTitle>Documents</SectionTitle>
-              {detail.attachments.map((a) => (
-                <View key={a.file_id} style={{ gap: spacing.xxs }}>
-                  <AppText variant="callout">
-                    {a.file_name ?? (a.role === 'main' ? 'Main tender document' : 'Attachment')}
-                  </AppText>
-                  <AppText variant="caption" tone="secondary">
-                    {[
-                      a.file_type?.toUpperCase(),
-                      a.page_count !== null ? `${a.page_count} pages` : null,
-                      a.ocr_page_count ? `${a.ocr_page_count} read by OCR` : null,
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </AppText>
-                  <AppButton
-                    kind="ghost"
-                    icon="open-outline"
-                    label="Open original"
-                    onPress={() => openUrl(a.original_url)}
-                  />
-                </View>
-              ))}
-            </Card>
-          ) : null}
-        </>
-      ) : null}
-    </ScrollView>
+      </View>
+    </SafeAreaView>
   );
 }

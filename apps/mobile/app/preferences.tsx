@@ -1,5 +1,17 @@
+import { picks } from '../src/products';
 import { useEffect, useRef, useState } from 'react';
-import { Image, KeyboardAvoidingView, Platform, ScrollView, Switch, View } from 'react-native';
+import { productColors } from '@onbusiness/design-tokens';
+import { Stack } from 'expo-router';
+import {
+  TextInput,
+  Modal,
+  Image,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  Switch,
+  View,
+} from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ApiClientError } from '@onbusiness/api-client';
@@ -57,12 +69,13 @@ export default function Preferences() {
   const [years, setYears] = useState('');
   const [statesOpen, setStatesOpen] = useState(false);
   const [stateFilter, setStateFilter] = useState('');
-  const [advanced, setAdvanced] = useState(false);
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
   const live = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [started, setStarted] = useState(false);
+  const [prompt, setPrompt] = useState(false);
+  const [ask, setAsk] = useState(false);
   const [alerts, setAlerts] = useState(false);
   const alertsAvailable = Boolean(query && config.pushAvailable);
   const changedAlerts = useRef(false);
@@ -76,7 +89,10 @@ export default function Preferences() {
     if (alertsAvailable) {
       void loadPushPreference()
         .then((preference) => {
-          if (active && !changedAlerts.current) setAlerts(preference ?? Platform.OS !== 'android');
+          if (active && !changedAlerts.current) {
+            setAsk(preference === null && Platform.OS === 'android');
+            setAlerts(preference ?? Platform.OS !== 'android');
+          }
         })
         .catch(() => undefined);
     }
@@ -87,7 +103,6 @@ export default function Preferences() {
         setEmd(p.max_emd_inr?.toString() ?? '');
         setTurnover(p.turnover_lakh?.toString() ?? '');
         setYears(p.experience_years?.toString() ?? '');
-        setAdvanced(p.turnover_lakh !== null || p.experience_years !== null);
       })
       .catch(() => {
         if (active) setFailedLoad(true);
@@ -131,7 +146,7 @@ export default function Preferences() {
   const invalidYears = invalid(years, 100);
   const disabled = invalidEmd || invalidTurnover || invalidYears;
 
-  const submit = async () => {
+  const submit = async (notify = alerts) => {
     if (disabled || saving.current) return;
     saving.current = true;
     setBusy(true);
@@ -153,18 +168,18 @@ export default function Preferences() {
       }
       const job = await prepareShortlist(api, query, version);
       if (!live.current) return;
-      if (alertsAvailable && alerts && changedAlerts.current) await savePushPreference(true);
+      if (alertsAvailable && notify && changedAlerts.current) await savePushPreference(true);
       await saveJob({
         ...job,
         preferences: final,
         awaitingPreferences: false,
         includeSearchIntent: true,
-        notificationsDisabled: alertsAvailable && !alerts,
+        notificationsDisabled: alertsAvailable && !notify,
       });
       finishShortlist(query);
       if (!live.current) return;
       router.replace('/analysis/' + encodeURIComponent(job.jobId));
-      if (alertsAvailable && alerts)
+      if (alertsAvailable && notify)
         void registerForJobNotifications(api, job.jobId, job.token, { prompt: true });
     } catch (e) {
       if (live.current) setError(message(e));
@@ -179,6 +194,7 @@ export default function Preferences() {
       style={{ flex: 1, backgroundColor: colors.background }}
       edges={['bottom', 'left', 'right']}
     >
+      <Stack.Screen options={{ title: query ? 'Get important points' : 'Business profile' }} />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={{ flex: 1 }}
@@ -196,33 +212,207 @@ export default function Preferences() {
           }}
         >
           <View style={{ gap: spacing.sm }}>
-            <AppText variant="display" accessibilityRole="header">
-              {query ? 'Get important points' : 'Business profile'}
-            </AppText>
             {query ? (
-              <AppText variant="headline" tone="accent">
-                {query}
+              <>
+                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                  <View style={{ flex: 1, gap: 9 }}>
+                    <AppText variant="label" tone="accent">
+                      {query}
+                    </AppText>
+                    <AppText
+                      accessibilityRole="header"
+                      style={{
+                        fontSize: 32,
+                        lineHeight: 34,
+                        letterSpacing: -1.4,
+                        fontWeight: '700',
+                      }}
+                    >
+                      What matters for this bid?
+                    </AppText>
+                  </View>
+                  <Image
+                    source={require('../assets/supply/lens.webp')}
+                    resizeMode="contain"
+                    style={{ width: 96, height: 100 }}
+                  />
+                </View>
+                <AppText tone="secondary">
+                  Describe capacity, model, certificates or your nearest city in English or
+                  Hinglish. More detail helps rank the right tenders.
+                </AppText>
+                <AppText
+                  variant="label"
+                  tone="accent"
+                  style={{ backgroundColor: colors.primarySubtle, padding: 11, borderRadius: 14 }}
+                >
+                  {[
+                    selected.join(', ') || 'All India',
+                    prefs.mse ? 'MSE' : null,
+                    prefs.dpiit_startup ? 'Startup' : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </AppText>
+              </>
+            ) : (
+              <AppText variant="display" accessibilityRole="header">
+                Business profile
               </AppText>
+            )}
+            {query ? (
+              <>
+                <TextInput
+                  testID="capabilities-input"
+                  accessibilityLabel="What should we look for?"
+                  style={{
+                    minHeight: 112,
+                    textAlignVertical: 'top',
+                    borderWidth: 1,
+                    borderColor: colors.textSecondary,
+                    borderRadius: 20,
+                    fontSize: 16,
+                    lineHeight: 22,
+                    padding: 16,
+                    backgroundColor: colors.surface,
+                    color: colors.textPrimary,
+                  }}
+                  placeholderTextColor={colors.textSecondary}
+                  placeholder="EMD ₹35,000 tak, average turnover 10 lakh hai aur 2 saal ka experience hai."
+                  multiline
+                  maxLength={CAPABILITY_LIMIT}
+                  value={prefs.capabilities}
+                  onChangeText={(text) => update({ capabilities: text.slice(0, CAPABILITY_LIMIT) })}
+                />
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                  <AppButton
+                    kind="ghost"
+                    label="Try example"
+                    onPress={() => {
+                      update({
+                        capabilities:
+                          'EMD ₹35,000 tak, average turnover 10 lakh hai aur 2 saal ka experience hai.',
+                      });
+                      setEmd('35000');
+                      setTurnover('10');
+                      setYears('2');
+                    }}
+                  />
+                  <AppButton
+                    kind="ghost"
+                    label="Clear"
+                    onPress={() => {
+                      update({ capabilities: '' });
+                      setEmd('');
+                      setTurnover('');
+                      setYears('');
+                    }}
+                  />
+                </View>
+              </>
             ) : null}
-            <AppText variant="callout" tone="secondary">
-              {started ? 'Document checks have started. ' : ''}All answers are optional. Confirm
-              below to start checking PDFs for technical disqualification risks.
-            </AppText>
           </View>
-          <Card style={{ gap: spacing.md }}>
+          <Card
+            style={{
+              gap: spacing.md,
+              borderWidth: 0,
+              padding: 4,
+              backgroundColor: colors.background,
+            }}
+          >
             <AppText variant="headline" accessibilityRole="header">
-              Supply and delivery
+              Your limits
             </AppText>
-            <Field
-              testID="capabilities-input"
-              label="What should we look for?"
-              help="Use your own words. Add capacity, specifications, certifications, a nearby city or your delivery radius to help rank relevant bids."
-              placeholder="Installation included within 80 km of Jaipur. I can supply 150 units a month."
-              multiline
-              maxLength={CAPABILITY_LIMIT}
-              value={prefs.capabilities}
-              onChangeText={(text) => update({ capabilities: text.slice(0, CAPABILITY_LIMIT) })}
+            <AppText variant="caption" tone="secondary">
+              Add your maximum deposit, average turnover or years of experience. Leave blank for no
+              limit.
+            </AppText>
+            <View
+              style={{
+                borderRadius: 20,
+                backgroundColor: colors.surfaceSunken,
+                paddingHorizontal: 15,
+              }}
+            >
+              {(
+                [
+                  ['emd-input', 'Max EMD (₹)', emd, setEmd, invalidEmd, '10,00,00,00,000'],
+                  [
+                    'turnover-input',
+                    'Turnover (₹ lakh)',
+                    turnover,
+                    setTurnover,
+                    invalidTurnover,
+                    '1,00,00,000',
+                  ],
+                  ['experience-input', 'Experience (years)', years, setYears, invalidYears, '100'],
+                ] as const
+              ).map(([id, label, value, change, invalidValue, max]) => (
+                <View key={id}>
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      minHeight: 54,
+                      borderBottomWidth: id === 'experience-input' ? 0 : 1,
+                      borderColor: colors.border,
+                    }}
+                  >
+                    <AppText style={{ flex: 1, fontSize: 15 }}>{label}</AppText>
+                    <TextInput
+                      testID={id}
+                      keyboardType="number-pad"
+                      inputMode="numeric"
+                      style={{
+                        flex: 1,
+                        minHeight: 50,
+                        textAlign: 'right',
+                        color: colors.primary,
+                        fontWeight: '600',
+                        fontSize: 16,
+                      }}
+                      accessibilityLabel={label}
+                      placeholder="Add  ✎"
+                      placeholderTextColor={colors.primary}
+                      value={value}
+                      onChangeText={change}
+                    />
+                  </View>
+                  {invalidValue && (
+                    <AppText tone="danger" accessibilityRole="alert">
+                      Use a whole number from 0 to {max}.
+                    </AppText>
+                  )}
+                </View>
+              ))}
+            </View>
+            <TriChoice
+              testID="startup"
+              label="DPIIT-recognised startup?"
+              value={prefs.dpiit_startup}
+              onChange={(v) => update({ dpiit_startup: v })}
             />
+            <TriChoice
+              testID="mse"
+              label="Registered micro or small enterprise (MSE)?"
+              value={prefs.mse}
+              onChange={(v) => update({ mse: v })}
+            />
+            <AppText variant="caption" tone="secondary">
+              MSE and startup exemptions depend on each tender. Check the requested proof.
+            </AppText>
+          </Card>
+          <Card style={{ gap: spacing.md }}>
+            {!query ? (
+              <Field
+                testID="capabilities-input"
+                label="What can you supply?"
+                multiline
+                maxLength={CAPABILITY_LIMIT}
+                value={prefs.capabilities}
+                onChangeText={(text) => update({ capabilities: text.slice(0, CAPABILITY_LIMIT) })}
+              />
+            ) : null}
             <View style={{ gap: spacing.sm }}>
               <AppText variant="label">States you can serve</AppText>
               <AppText variant="caption" tone="secondary">
@@ -273,80 +463,7 @@ export default function Preferences() {
               />
             </View>
           </Card>
-          <Card style={{ gap: spacing.md }}>
-            <AppText variant="headline" accessibilityRole="header">
-              Bid eligibility
-            </AppText>
-            <Field
-              testID="emd-input"
-              label="Maximum EMD (₹)"
-              help="The earnest money deposit you can pay. Leave blank for no limit."
-              placeholder="e.g. 1,00,000"
-              value={emd}
-              onChangeText={setEmd}
-              keyboardType="number-pad"
-              inputMode="numeric"
-              error={invalidEmd ? 'Use whole rupees from 0 to 10,00,00,00,000.' : undefined}
-            />
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-              {['0', '25000', '50000', '100000'].map((n) => (
-                <Chip
-                  key={n}
-                  label={n === '0' ? 'No EMD' : 'Up to ₹' + Number(n).toLocaleString('en-IN')}
-                  selected={emd === n}
-                  onPress={() => setEmd(emd === n ? '' : n)}
-                />
-              ))}
-            </View>
-            <TriChoice
-              testID="startup"
-              label="DPIIT-recognised startup?"
-              value={prefs.dpiit_startup}
-              onChange={(v) => update({ dpiit_startup: v })}
-            />
-            <TriChoice
-              testID="mse"
-              label="Registered micro or small enterprise (MSE)?"
-              value={prefs.mse}
-              onChange={(v) => update({ mse: v })}
-            />
-            <AppText variant="caption" tone="secondary">
-              MSE and startup exemptions depend on each tender. Check the requested proof.
-            </AppText>
-            <AppButton
-              kind="ghost"
-              icon={advanced ? 'chevron-up' : 'chevron-down'}
-              label={
-                advanced ? 'Hide turnover and experience' : 'Add turnover and experience (optional)'
-              }
-              disabled={invalidYears || invalidTurnover}
-              onPress={() => setAdvanced(!advanced)}
-            />
-            {advanced ? (
-              <View style={{ gap: spacing.md }}>
-                <Field
-                  testID="turnover-input"
-                  label="Average annual turnover (₹ lakh)"
-                  value={turnover}
-                  onChangeText={setTurnover}
-                  keyboardType="number-pad"
-                  inputMode="numeric"
-                  error={
-                    invalidTurnover ? 'Enter a whole number up to 1,00,00,000 lakh.' : undefined
-                  }
-                />
-                <Field
-                  testID="experience-input"
-                  label="Years of experience"
-                  value={years}
-                  onChangeText={setYears}
-                  keyboardType="number-pad"
-                  inputMode="numeric"
-                  error={invalidYears ? 'Enter a whole number between 0 and 100.' : undefined}
-                />
-              </View>
-            ) : null}
-          </Card>
+
           <AppText variant="caption" tone="secondary">
             {Platform.OS === 'web'
               ? 'This tab keeps your profile in memory until reload.'
@@ -381,17 +498,142 @@ export default function Preferences() {
               />
             </View>
           ) : null}
+        </ScrollView>
+        <View style={{ width: '100%', maxWidth: 760, alignSelf: 'center', padding: 14, gap: 6 }}>
           {error ? <Banner testID="prefs-error" tone="danger" message={error} /> : null}
+          {query ? (
+            <AppText variant="caption" tone="secondary" style={{ textAlign: 'center' }}>
+              {started ? 'Document checks have started. ' : ''}Confirm below to start checking PDFs
+              for technical disqualification risks. Your answers go to Amazon Bedrock in the US for
+              ranking.
+            </AppText>
+          ) : null}
           <AppButton
             testID="prefs-submit"
-            icon={query ? 'sparkles-outline' : 'save-outline'}
+            kind="ink"
+            icon={query ? 'arrow-forward' : 'save-outline'}
             label={query ? 'Read PDFs and get important points' : 'Save preferences'}
             busy={busy}
             disabled={disabled}
-            onPress={() => void submit()}
+            onPress={() => {
+              if (alertsAvailable && ask && !changedAlerts.current) setPrompt(true);
+              else void submit();
+            }}
           />
-        </ScrollView>
+        </View>
       </KeyboardAvoidingView>
+      {prompt ? (
+        <Modal onRequestClose={() => setPrompt(false)} transparent visible animationType="slide">
+          <View
+            style={{ flex: 1, backgroundColor: productColors.shadow, justifyContent: 'flex-end' }}
+          >
+            <ScrollView
+              style={{
+                flexGrow: 0,
+                maxHeight: '92%',
+                width: '100%',
+                maxWidth: 600,
+                alignSelf: 'center',
+                backgroundColor: colors.background,
+                borderTopLeftRadius: 30,
+                borderTopRightRadius: 30,
+              }}
+              contentContainerStyle={{ gap: 13, padding: 20, paddingBottom: 32 }}
+            >
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                }}
+              >
+                <AppText variant="headline">Tender alerts</AppText>
+                <AppButton
+                  icon="close"
+                  kind="ghost"
+                  label="Close"
+                  onPress={() => setPrompt(false)}
+                />
+              </View>
+              <View
+                style={{
+                  height: 160,
+                  borderRadius: 22,
+                  backgroundColor: productColors.startup,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Image
+                  source={
+                    picks.find((p) => p.name === query)?.image ??
+                    require('../assets/supply/solar.webp')
+                  }
+                  resizeMode="contain"
+                  style={{
+                    position: 'absolute',
+                    left: '6%',
+                    width: '35%',
+                    height: 120,
+                    transform: [{ rotate: '-13deg' }],
+                  }}
+                />
+                <Image
+                  source={require('../assets/supply/lens.webp')}
+                  resizeMode="contain"
+                  style={{ position: 'absolute', right: '4%', width: '34%', height: 120 }}
+                />
+                <Image
+                  source={require('../assets/supply/bell.webp')}
+                  resizeMode="contain"
+                  style={{ width: '50%', height: 147 }}
+                />
+              </View>
+              <AppText
+                style={{
+                  fontWeight: '700',
+                  fontSize: 28,
+                  lineHeight: 30,
+                  letterSpacing: -1.3,
+                  textAlign: 'center',
+                }}
+              >
+                Want to know when your shortlist is ready?
+              </AppText>
+              <AppText tone="secondary" style={{ textAlign: 'center' }}>
+                Get an alert when your checks finish. Tap it to compare your matches.
+              </AppText>
+              <View
+                style={{ backgroundColor: colors.surfaceSunken, padding: 14, borderRadius: 17 }}
+              >
+                <AppText variant="label">Tender checks ready</AppText>
+                <AppText variant="caption" tone="secondary">
+                  Open OnBusiness to compare your matches.
+                </AppText>
+              </View>
+              <AppButton
+                label="Notify me"
+                icon="notifications-outline"
+                style={{ borderRadius: 36, minHeight: 54 }}
+                onPress={() => {
+                  changedAlerts.current = true;
+                  setAlerts(true);
+                  setPrompt(false);
+                  void submit(true);
+                }}
+              />
+              <AppButton
+                kind="ghost"
+                label="Stay in the app"
+                onPress={() => {
+                  setPrompt(false);
+                  void submit(false);
+                }}
+              />
+            </ScrollView>
+          </View>
+        </Modal>
+      ) : null}
     </SafeAreaView>
   );
 }

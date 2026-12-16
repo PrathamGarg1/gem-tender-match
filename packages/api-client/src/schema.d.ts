@@ -834,6 +834,10 @@ export interface components {
             last_refreshed_at: string | null;
             /** Next Cursor */
             next_cursor: string | null;
+            /** Product Counts */
+            product_counts?: {
+                [key: string]: number;
+            } | null;
         };
         /** TenderItem */
         TenderItem: {

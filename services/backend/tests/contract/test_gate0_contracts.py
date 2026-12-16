@@ -25,7 +25,10 @@ def test_ready_reports_missing_index_without_details(client: TestClient) -> None
 def test_empty_feed_contract(client: TestClient) -> None:
     response = client.get("/v1/tenders", params={"limit": 50, "sort": "closing_soon"})
     assert response.status_code == 200
-    assert response.json() == {
+    body = response.json()
+    counts = body.pop("product_counts")
+    assert len(counts) == 32 and set(counts.values()) == {0}
+    assert body == {
         "items": [],
         "next_cursor": None,
         "catalog_version": 0,

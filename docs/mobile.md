@@ -6,7 +6,10 @@ The app is built with Expo and React Native. It shares the typed API client and 
 
 | Screen | What happens |
 | --- | --- |
-| Home | Search, review recent queries, sort open tenders or resume the latest analysis |
+| Welcome | Choose illustrated products, search GeM names, type custom items or skip straight to search. Delivery areas, MSE status and startup status are optional |
+| Search | Search a product, browse categories, sort tenders or resume the latest analysis |
+| Saved | Bookmark a tender and reopen it to check current details. Bookmarks stay on the device. On the web they last for the current page session |
+| Activity | Revisit recent searches and unexpired checks, or change notification settings |
 | Results | Browse up to 50 keyword and semantic matches. **Get important points** opens preferences. Confirm to start PDF checks |
 | Business preferences | Provide optional capabilities, regions, limits and status. Confirmation attaches an answer snapshot to this job. Editing the saved profile does not change existing jobs |
 | Analysis | See progress, the five best supported matches at most, their reasons and all checked bids. If model ranking fails the app explains that search order and eligibility checks were used |
@@ -16,6 +19,8 @@ The app is built with Expo and React Native. It shares the typed API client and 
 The phone polls every two seconds in the foreground during processing. It backs off on network errors, honours server retry delays and checks again after backgrounding. The worker can continue reading after the app closes. A completed list in memory is checked for closed or revised bids without requesting a fresh ranking. If the app process is restarted the saved job can be opened with its original answers until it expires. See [data retention](privacy.md).
 
 ## Catalog updates
+
+The first feed page supplies counts for 32 illustrated product groups. Counts use exact GeM titles from the active catalog. The server refreshes them on a catalog change or after 45 seconds. A product search can also match related titles, so the list size can differ from the count shown on a tile.
 
 Home and Results check the catalog version when the screen regains focus, on reconnect and once per minute while visible. An unchanged version normally needs only one feed row. A new publication refreshes the current search or restarts the feed at page one. Pages from different versions never get combined.
 

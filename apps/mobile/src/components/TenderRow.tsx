@@ -1,6 +1,7 @@
+import { Bookmark } from './Library';
 import { memo } from 'react';
 import { Pressable, View } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+
 import { formatIst, type ReadStatus } from '@onbusiness/shared-types';
 import { useTheme } from '../theme';
 import { StatusPill } from './StatusPill';
@@ -27,7 +28,7 @@ function TenderRowImpl({
   showStatus: boolean;
   position?: number;
 }) {
-  const { colors, spacing, radius } = useTheme();
+  const { colors } = useTheme();
   const buyer = [...new Set([tender.ministry, tender.department].filter(Boolean))].join(' · ');
   const quantity = tender.quantity == null ? '' : 'Qty ' + tender.quantity.toLocaleString('en-IN');
   const remaining = tender.end_at ? Date.parse(tender.end_at) - Date.now() : NaN;
@@ -37,118 +38,94 @@ function TenderRowImpl({
     : remaining <= 0
       ? 'Closed'
       : 'Closes ' + formatIst(tender.end_at);
+  const date = Number.isFinite(remaining) ? new Date(Date.parse(tender.end_at!) + 19800000) : null;
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={[
-        position ? 'Result ' + position : null,
-        tender.title,
-        buyer,
-        quantity,
-        closes,
-        tender.bid_number,
-      ]
-        .filter(Boolean)
-        .join('. ')}
-      accessibilityHint="Opens tender details and source documents"
-      onPress={() => onPress(tender.bid_number)}
-      style={({ pressed }) => ({
-        padding: spacing.md,
-        marginHorizontal: spacing.md,
-        marginBottom: 12,
-        backgroundColor: pressed ? colors.surfaceSunken : colors.surface,
-        borderRadius: radius.lg,
-        borderWidth: 1,
-        borderColor: pressed ? colors.primary : colors.border,
-        gap: 10,
-      })}
+    <View
+      style={{
+        flexDirection: 'row',
+        alignItems: 'flex-start',
+        marginHorizontal: 18,
+        paddingVertical: 15,
+        borderBottomWidth: 1,
+        borderBottomColor: colors.border,
+      }}
     >
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-        {position ? (
-          <AppText variant="label" tone="accent">
-            {'#' + position}
-          </AppText>
-        ) : null}
-        <AppText
-          variant="caption"
-          tone="secondary"
-          style={{ flex: 1, fontVariant: ['tabular-nums'], fontWeight: '500' }}
-        >
-          {tender.bid_number}
-        </AppText>
-        {quantity ? (
-          <AppText
-            variant="caption"
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={[
+          position ? 'Result ' + position : null,
+          tender.title,
+          buyer,
+          quantity,
+          closes,
+          tender.bid_number,
+        ]
+          .filter(Boolean)
+          .join('. ')}
+        accessibilityHint="Opens tender details and source documents"
+        onPress={() => onPress(tender.bid_number)}
+        style={({ pressed }) => ({
+          flex: 1,
+          minHeight: 68,
+          flexDirection: 'row',
+          alignItems: 'flex-start',
+          gap: 12,
+          opacity: pressed ? 0.6 : 1,
+        })}
+      >
+        {date && (
+          <View
             style={{
-              fontWeight: '600',
-              paddingHorizontal: spacing.sm,
-              paddingVertical: spacing.xs,
-              backgroundColor: colors.primarySubtle,
-              color: colors.onPrimarySubtle,
-              borderRadius: radius.sm,
-              maxWidth: '44%',
+              backgroundColor: colors.surfaceSunken,
+              borderRadius: 13,
+              width: 44,
+              paddingVertical: 7,
+              alignItems: 'center',
             }}
           >
-            {quantity}
+            <AppText style={{ fontSize: 11, fontWeight: '600', lineHeight: 14 }}>
+              {
+                [
+                  'JAN',
+                  'FEB',
+                  'MAR',
+                  'APR',
+                  'MAY',
+                  'JUN',
+                  'JUL',
+                  'AUG',
+                  'SEP',
+                  'OCT',
+                  'NOV',
+                  'DEC',
+                ][date.getUTCMonth()]
+              }
+            </AppText>
+            <AppText style={{ fontSize: 21, fontWeight: '700', lineHeight: 24 }}>
+              {date.getUTCDate()}
+            </AppText>
+          </View>
+        )}
+        <View style={{ flex: 1, gap: 4 }}>
+          <AppText
+            style={{ fontSize: 17, lineHeight: 21, letterSpacing: -0.45, fontWeight: '600' }}
+            numberOfLines={2}
+          >
+            {tender.title}
           </AppText>
-        ) : null}
-      </View>
-      <AppText variant="headline" numberOfLines={3} style={{ fontWeight: '700' }}>
-        {tender.title}
-      </AppText>
-      {buyer ? (
-        <View style={{ flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start' }}>
-          <Ionicons
-            name="business-outline"
-            size={16}
-            color={colors.textSecondary}
-            importantForAccessibility="no"
-          />
-          <AppText variant="caption" tone="secondary" style={{ flex: 1 }} numberOfLines={2}>
-            {buyer}
+          <AppText variant="caption" tone="secondary" numberOfLines={2}>
+            {[buyer, quantity].filter(Boolean).join(' · ')}
           </AppText>
+          <AppText variant="caption" tone={urgent ? 'caution' : 'secondary'}>
+            {closes}
+          </AppText>
+          {showStatus && tender.read_status && tender.read_status !== 'not_read' && (
+            <StatusPill status={tender.read_status} />
+          )}
         </View>
-      ) : null}
-      <View
-        style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: spacing.sm,
-          borderTopWidth: 1,
-          borderColor: colors.border,
-          paddingTop: 10,
-        }}
-      >
-        <Ionicons
-          name="time-outline"
-          color={urgent ? colors.caution : colors.textSecondary}
-          size={17}
-          importantForAccessibility="no"
-        />
-        <AppText
-          variant="caption"
-          style={{
-            flex: 1,
-            fontWeight: '500',
-            color: urgent ? colors.caution : colors.textSecondary,
-          }}
-        >
-          {closes}
-        </AppText>
-        <Ionicons
-          name="chevron-forward"
-          color={colors.primary}
-          size={18}
-          importantForAccessibility="no"
-        />
-      </View>
-      {showStatus &&
-      tender.read_status &&
-      !['not_read', 'incomplete', 'failed'].includes(tender.read_status) ? (
-        <StatusPill status={tender.read_status} />
-      ) : null}
-    </Pressable>
+      </Pressable>
+      <Bookmark item={tender} />
+    </View>
   );
 }
-
 export const TenderRow = memo(TenderRowImpl);

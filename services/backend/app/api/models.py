@@ -60,6 +60,7 @@ class TenderSummary(StrictModel):
 
 
 class TenderFeedResponse(StrictModel):
+    product_counts: dict[str, int] | None = None
     items: list[TenderSummary]
     next_cursor: str | None
     catalog_version: int

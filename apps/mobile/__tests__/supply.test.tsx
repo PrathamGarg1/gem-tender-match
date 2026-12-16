@@ -26,6 +26,7 @@ it('preserves custom intent, checks one item at a time and waits for confirmatio
   const q = 'Drip irrigation tubing 16 mm';
   const press = async (id: string) => fireEvent.press(await screen.findByTestId(id));
   await renderRouter('./app', { initialUrl: '/' });
+  await press('choose-products');
   await fireEvent.press(await screen.findByLabelText('Solar lights'));
   await fireEvent.changeText(screen.getByTestId('supply-name'), ' ' + q + ' ');
   await press('custom-add');
@@ -77,12 +78,13 @@ it('shows the parakeet and illustrated categories after an upgrade without losin
   await savePreferences(previous);
   await renderRouter('./app', { initialUrl: '/' });
   expect(await screen.findByTestId('seller-brand')).toBeTruthy();
+  await fireEvent.press(await screen.findByTestId('supply-skip'));
   expect(await screen.findByLabelText('Solar lights')).toBeTruthy();
   await fireEvent.press(screen.getByTestId('edit-supplies'));
   await fireEvent.press(await screen.findByLabelText('Solar lights'));
   await fireEvent.press(screen.getByTestId('supply-skip'));
   await screen.findByTestId('edit-supplies');
   expect(await loadPreferences()).toEqual(previous);
-  expect(await loadSupplies()).toBeNull();
+  expect(await loadSupplies()).toEqual([]);
   expect(api.search).not.toHaveBeenCalled();
 });

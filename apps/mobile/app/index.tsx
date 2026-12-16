@@ -15,6 +15,8 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { ApiClientError, type TenderSummary } from '@onbusiness/api-client';
 import { friendlyError, type LocalSellerPreferences } from '@onbusiness/shared-types';
 import { useApi } from '../src/api';
+import { Counts, Collections } from '../src/components/Tour';
+import { Library, TabBar, type Tab } from '../src/components/Library';
 import { SellerBrand } from '../src/components/SellerBrand';
 import { picks } from '../src/products';
 import { LifetimeOffer } from '../src/components/LifetimeOffer';
@@ -26,7 +28,6 @@ import { SupplySetup, ProductTile } from '../src/components/SupplySetup';
 import {
   loadSupplies,
   loadPreferences,
-  hasSavedPreferences,
   latestJob,
   loadRecentSearches,
   type StoredJob,
@@ -40,7 +41,10 @@ const EXAMPLES = picks.slice(0, 9).map((product) => product.name);
 export default function Home() {
   const api = useApi();
   const router = useRouter();
-  const { colors, spacing, radius, type } = useTheme();
+  const { colors, spacing, radius, type, dark } = useTheme();
+  const [tab, setTab] = useState<Tab>('Search');
+  const [counts, setCounts] = useState<Record<string, number>>({});
+  const feed = useRef<FlatList<TenderSummary>>(null);
   const [setup, setSetup] = useState<{
     existing: string[] | null;
     profile: LocalSellerPreferences;
@@ -102,6 +106,7 @@ export default function Home() {
             ).values(),
           ),
         );
+        if (page.product_counts) setCounts(page.product_counts);
         setVersion(page.catalog_version);
         cursor.current = page.next_cursor
           ? { value: page.next_cursor, version: page.catalog_version }
@@ -151,12 +156,11 @@ export default function Home() {
           .catch(() => undefined);
       };
       refreshDevice();
-      void Promise.all([loadSupplies(), loadPreferences(), hasSavedPreferences(), latestJob()])
-        .then(([existing, profile, hasProfile, job]) => {
+      void Promise.all([loadSupplies(), loadPreferences(), latestJob()])
+        .then(([existing, profile, job]) => {
           if (!current) return;
           setProducts(existing ?? []);
-          if (firstVisit.current && existing === null && !hasProfile && !job)
-            setSetup({ existing, profile });
+          if (firstVisit.current && existing === null && !job) setSetup({ existing, profile });
           firstVisit.current = false;
         })
         .catch(() => {
@@ -187,7 +191,7 @@ export default function Home() {
   const enabled = query.trim().length >= 2;
   const header = (
     <>
-      <View style={{ backgroundColor: colors.brand }}>
+      <View style={{ backgroundColor: colors.background }}>
         <View
           style={{
             width: '100%',
@@ -199,50 +203,42 @@ export default function Home() {
             gap: spacing.sm,
           }}
         >
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: spacing.sm,
-              marginBottom: spacing.sm,
-            }}
-          >
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
             <View style={{ flex: 1 }}>
               <SellerBrand />
             </View>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Settings and privacy"
-              onPress={() => router.push('/settings')}
-              style={({ pressed }) => ({
-                minWidth: 48,
-                minHeight: 48,
-                alignItems: 'center',
-                justifyContent: 'center',
-                borderRadius: radius.lg,
-                backgroundColor: pressed ? colors.brandTint : 'transparent',
-              })}
+              accessibilityLabel="Tender alerts"
+              style={{ width: 44, height: 48, justifyContent: 'center', alignItems: 'center' }}
+              onPress={() => setTab('Activity')}
             >
-              <Ionicons name="settings-outline" size={23} color={colors.onBrand} />
+              <Ionicons name="notifications-outline" size={22} color={colors.textPrimary} />
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Settings and privacy"
+              style={{ width: 44, height: 48, justifyContent: 'center', alignItems: 'center' }}
+              onPress={() => router.push('/settings')}
+            >
+              <Ionicons name="help-circle-outline" size={23} color={colors.textPrimary} />
             </Pressable>
           </View>
           <AppText
+            style={{ fontWeight: '700', fontSize: 32, lineHeight: 36, letterSpacing: -1.7 }}
             accessibilityRole="header"
-            variant="display"
-            style={{ color: colors.onBrand, letterSpacing: -0.6 }}
           >
-            Find GeM tenders
-          </AppText>
-          <AppText variant="callout" style={{ color: colors.onBrandMuted }}>
-            Search by product or service, then check your fit.
+            Find GeM tenders.
           </AppText>
           <View
             style={{
               flexDirection: 'row',
               alignItems: 'center',
               backgroundColor: colors.surface,
-              borderRadius: radius.lg,
-              padding: 6,
+              borderRadius: 36,
+              borderWidth: 1,
+              borderColor: colors.border,
+              padding: 4,
               paddingLeft: spacing.md,
               marginTop: spacing.sm,
             }}
@@ -256,7 +252,7 @@ export default function Home() {
             <TextInput
               testID="search-input"
               accessibilityLabel="What do you sell?"
-              placeholder="What do you supply?"
+              placeholder="Product or GeM bid no."
               placeholderTextColor={colors.textSecondary}
               value={query}
               onChangeText={setQuery}
@@ -286,29 +282,25 @@ export default function Home() {
                 height: 48,
                 alignItems: 'center',
                 justifyContent: 'center',
-                borderRadius: radius.md,
+                borderRadius: 32,
                 backgroundColor: enabled
                   ? pressed
                     ? colors.primaryPressed
                     : colors.primary
-                  : colors.primarySubtle,
+                  : colors.primary,
               })}
             >
-              <Ionicons
-                name="arrow-forward"
-                color={enabled ? colors.onPrimary : colors.onPrimarySubtle}
-                size={23}
-              />
+              <Ionicons name="arrow-forward" color={colors.onPrimary} size={23} />
             </Pressable>
           </View>
-          {recent.length > 0 && (
+          {recent.length > 0 && query.length > 0 && (
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={{ alignItems: 'center', gap: spacing.sm }}
             >
-              <AppText variant="caption" style={{ color: colors.onBrandMuted }}>
+              <AppText variant="caption" style={{ color: colors.textSecondary }}>
                 Recent
               </AppText>
               {recent.map((value) => (
@@ -369,12 +361,13 @@ export default function Home() {
           contentContainerStyle={{ gap: 10 }}
         >
           {(products.length ? products : EXAMPLES).map((name) => (
-            <View key={name} style={{ width: 111 }}>
+            <View key={name} style={{ width: 108 }}>
               <ProductTile name={name} onPress={() => submit(name)} />
             </View>
           ))}
         </ScrollView>
 
+        <Collections search={submit} />
         {resumable ? (
           <Pressable
             accessibilityRole="button"
@@ -461,64 +454,80 @@ export default function Home() {
   if (!loaded) return <Skeleton lines={6} testID="setup-loading" />;
   if (setup)
     return (
-      <SupplySetup
-        {...setup}
-        onDone={(names) => {
-          setProducts(names);
-          setSetup(null);
-        }}
-      />
+      <Counts.Provider value={counts}>
+        <SupplySetup
+          {...setup}
+          onDone={(names) => {
+            setProducts(names);
+            setSetup(null);
+          }}
+        />
+      </Counts.Provider>
     );
   return (
     <SafeAreaView
-      style={{ flex: 1, backgroundColor: colors.brand }}
-      edges={['top', 'left', 'right']}
+      style={{ flex: 1, backgroundColor: colors.background }}
+      edges={['top', 'bottom', 'left', 'right']}
     >
-      {focused ? <StatusBar style="light" /> : null}
-      <LifetimeOffer />
-      <FlatList
-        testID="feed-list"
-        data={openItems}
-        keyExtractor={(t) => t.bid_number}
-        renderItem={({ item }) => (
-          <TenderRow tender={item} onPress={openTender} showStatus={false} />
-        )}
-        ListHeaderComponent={header}
-        ListEmptyComponent={
-          phase !== 'idle' ? (
-            <Skeleton lines={6} testID="feed-skeleton" />
-          ) : error ? undefined : (
-            <View style={{ padding: spacing.md, gap: spacing.md }}>
-              <AppText tone="secondary">No open tenders are in the catalog yet.</AppText>
-              <AppButton
-                kind="secondary"
-                label="Refresh catalog view"
-                icon="refresh"
-                onPress={() => void load('refresh')}
+      {focused ? <StatusBar style={dark ? 'light' : 'dark'} /> : null}
+      <Counts.Provider value={counts}>
+        {tab === 'Search' ? (
+          <FlatList
+            ref={feed}
+            testID="feed-list"
+            data={openItems}
+            keyExtractor={(t) => t.bid_number}
+            renderItem={({ item }) => (
+              <TenderRow tender={item} onPress={openTender} showStatus={false} />
+            )}
+            ListHeaderComponent={header}
+            ListEmptyComponent={
+              phase !== 'idle' ? (
+                <Skeleton lines={6} testID="feed-skeleton" />
+              ) : error ? undefined : (
+                <View style={{ padding: spacing.md, gap: spacing.md }}>
+                  <AppText tone="secondary">No open tenders are in the catalog yet.</AppText>
+                  <AppButton
+                    kind="secondary"
+                    label="Refresh catalog view"
+                    icon="refresh"
+                    onPress={() => void load('refresh')}
+                  />
+                </View>
+              )
+            }
+            onEndReachedThreshold={0.4}
+            onEndReached={() => {
+              if (!error) void load('more');
+            }}
+            ListFooterComponent={phase === 'more' ? <Skeleton lines={2} /> : undefined}
+            refreshControl={
+              <RefreshControl
+                refreshing={phase === 'refresh'}
+                onRefresh={() => void load('refresh')}
+                tintColor={colors.primary}
               />
-            </View>
-          )
-        }
-        onEndReachedThreshold={0.4}
-        onEndReached={() => {
-          if (!error) void load('more');
-        }}
-        ListFooterComponent={phase === 'more' ? <Skeleton lines={2} /> : undefined}
-        refreshControl={
-          <RefreshControl
-            refreshing={phase === 'refresh'}
-            onRefresh={() => void load('refresh')}
-            tintColor={colors.primary}
+            }
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{
+              width: '100%',
+              maxWidth: 840,
+              alignSelf: 'center',
+              paddingBottom: spacing.xxl,
+            }}
+            style={{ backgroundColor: colors.background }}
           />
-        }
-        keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{
-          width: '100%',
-          maxWidth: 840,
-          alignSelf: 'center',
-          paddingBottom: spacing.xxl,
+        ) : (
+          <Library activity={tab === 'Activity'} search={submit} recent={recent} />
+        )}
+      </Counts.Provider>
+      <LifetimeOffer />
+      <TabBar
+        tab={tab}
+        onChange={(t) => {
+          if (t === tab) feed.current?.scrollToOffset({ offset: 0, animated: true });
+          setTab(t);
         }}
-        style={{ backgroundColor: colors.background }}
       />
     </SafeAreaView>
   );

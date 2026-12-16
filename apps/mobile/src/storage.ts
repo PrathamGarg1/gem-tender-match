@@ -233,6 +233,7 @@ export function deleteAllLocalData(): Promise<void> {
   return update(async () => {
     for (const id of await jobIds()) await removeRecord(id);
     await writeSupplies([]);
+    await clearBookmarks();
     for (const key of [
       SUPPLIES_KEY,
       PREFS_KEY,
@@ -254,5 +255,40 @@ export function offerDeadline(countSearch: boolean) {
     const next = advanceOffer(previous, countSearch, Date.now());
     if (countSearch && next !== previous) await writeJson(OFFER_KEY, next);
     return next.endsAt;
+  });
+}
+
+const SAVED_KEY = 'saved.bids.v1';
+export type BookmarkData = { bid_number: string; title: string; end_at: string | null };
+export async function bookmarked() {
+  const size = (await readJson<number>(SAVED_KEY)) ?? 0;
+  const chunks = await Promise.all(
+    Array.from({ length: size }, (_, i) => readJson<BookmarkData>(SAVED_KEY + '.' + i)),
+  );
+  return chunks.filter((x): x is BookmarkData => x !== null);
+}
+async function clearBookmarks() {
+  const size = (await readJson<number>(SAVED_KEY)) ?? 0;
+  for (let i = 0; i < size; i++) await SecureStore.deleteItemAsync(SAVED_KEY + '.' + i, OPTIONS);
+  await SecureStore.deleteItemAsync(SAVED_KEY, OPTIONS);
+}
+export function toggleBookmark(item: BookmarkData) {
+  return update(async () => {
+    const items = await bookmarked();
+    const index = items.findIndex((b) => b.bid_number === item.bid_number);
+    if (index < 0) {
+      await writeJson(SAVED_KEY + '.' + items.length, {
+        bid_number: item.bid_number,
+        title: Array.from(item.title).slice(0, 240).join(''),
+        end_at: item.end_at,
+      });
+      await writeJson(SAVED_KEY, items.length + 1);
+      return true;
+    }
+    const last = items.length - 1;
+    if (index !== last) await writeJson(SAVED_KEY + '.' + index, items[last]);
+    await writeJson(SAVED_KEY, last);
+    await SecureStore.deleteItemAsync(SAVED_KEY + '.' + last, OPTIONS);
+    return false;
   });
 }

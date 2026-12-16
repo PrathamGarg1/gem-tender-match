@@ -249,6 +249,11 @@ export const sellerDark: ColorTokens = {
   border: '#37433D',
 };
 export const productColors = {
+  ink: '#10120F',
+  inkPressed: '#30342F',
+  paper: '#FFFEFA',
+  groupText: '#52564F',
+  shadow: 'rgba(0,10,4,0.45)',
   mint: '#daefd6',
   peach: '#ffdebf',
   sky: '#d6e5f8',

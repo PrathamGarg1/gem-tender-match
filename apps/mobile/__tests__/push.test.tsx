@@ -228,6 +228,7 @@ it('starts Android alerts unchecked until this seller chooses alerts', async () 
     false,
   );
   await fireEvent.press(screen.getByTestId('prefs-submit'));
+  await fireEvent.press(await screen.findByLabelText('Stay in the app'));
   await screen.findByTestId('progress-title');
   expect((await loadJob(JOB_ID))?.notificationsDisabled).toBe(true);
   expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
@@ -349,4 +350,19 @@ it('accepts the direct build’s validated job ID and rejects contradictory job 
   expect(
     jobIdFromNotification({ job_id: 'wrong-job-id', url: `onbusinessgem://analysis/${JOB_ID}` }),
   ).toBeNull();
+});
+
+it('registers an Android job only after the seller chooses Notify me in the alert sheet', async () => {
+  androidPermission(true);
+  const api = installApi();
+  api.search.mockResolvedValue(searchResponse(50, true));
+  api.job.mockResolvedValue(jobState('processing', 10, 1));
+  await renderRouter('./app', { initialUrl: '/preferences?q=Solar%20lights' });
+  await fireEvent.press(await screen.findByTestId('prefs-submit'));
+  await screen.findByText('Want to know when your shortlist is ready?');
+  expect(api.search).not.toHaveBeenCalled();
+  expect(api.registerNotification).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByLabelText('Notify me'));
+  await waitFor(() => expect(api.registerNotification).toHaveBeenCalledTimes(1));
+  expect((await loadJob(JOB_ID))?.notificationsDisabled).toBe(false);
 });

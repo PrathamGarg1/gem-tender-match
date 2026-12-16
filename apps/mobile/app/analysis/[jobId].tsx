@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { FlatList, View, Pressable, ActivityIndicator } from 'react-native';
+import { openUrl } from '../../src/document';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { picks } from '../../src/products';
+import { Image, FlatList, View, Pressable, ActivityIndicator } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { TERMINAL_READ_STATUSES } from '@onbusiness/shared-types';
 import { useAnalysis } from '../../src/analysis';
@@ -74,6 +77,19 @@ export default function AnalysisScreen() {
   const params = useLocalSearchParams<{ jobId: string }>();
   const jobId = decodeBid(params.jobId);
   const state = useAnalysis(api, jobId);
+  const [emdLimit, setEmdLimit] = useState<number | null>(null);
+  useEffect(() => {
+    let active = true;
+    setEmdLimit(null);
+    void loadJob(jobId)
+      .then((data) => {
+        if (active) setEmdLimit(data?.preferences?.max_emd_inr ?? null);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [jobId, state.phase]);
   const openTender = useCallback((bid: string) => router.push(tenderHref(bid)), [router]);
   const { job, best, phase } = state;
 
@@ -143,19 +159,37 @@ export default function AnalysisScreen() {
   const header = (
     <View style={{ gap: spacing.md }}>
       {state.query ? (
-        <View style={{ gap: spacing.xs }}>
-          <AppText variant="display" accessibilityRole="header">
-            {state.query}
-          </AppText>
-          <AppText variant="callout" tone="secondary">
-            {phase === 'complete'
-              ? best?.processed_candidates === 1
-                ? recs.length
-                  ? '1 tender shortlisted'
-                  : '1 tender checked'
-                : recs.length + ' shortlisted from ' + best?.processed_candidates + ' tenders'
-              : 'Personalised tender analysis'}
-          </AppText>
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+          <View style={{ flex: 1, gap: spacing.xs }}>
+            <AppText
+              style={{ fontSize: 29, lineHeight: 33, fontWeight: '700', letterSpacing: -1.3 }}
+              accessibilityRole="header"
+            >
+              {phase === 'complete' && recs.length && !rulesOnly
+                ? recs.length + ' worth a look'
+                : state.query}
+            </AppText>
+            <AppText variant="callout" tone="secondary">
+              {phase === 'complete'
+                ? best?.processed_candidates === 1
+                  ? recs.length
+                    ? '1 tender shortlisted'
+                    : '1 tender checked'
+                  : recs.length + ' shortlisted from ' + best?.processed_candidates + ' tenders'
+                : 'Personalised tender analysis'}
+            </AppText>
+            {phase === 'complete' && recs.length && !rulesOnly ? (
+              <AppText tone="secondary">{state.query}</AppText>
+            ) : null}
+          </View>
+          <Image
+            resizeMode="contain"
+            source={
+              picks.find((p) => p.name.toLowerCase() === state.query?.toLowerCase())?.image ??
+              require('../../assets/supply/lens.webp')
+            }
+            style={{ width: 90, height: 90 }}
+          />
         </View>
       ) : null}
       {state.offline && phase === 'complete' ? (
@@ -270,6 +304,7 @@ export default function AnalysisScreen() {
           key={rec.bid_number}
           rec={rec}
           rank={i + 1}
+          limit={emdLimit}
           rulesOnly={rulesOnly}
           onOpen={openTender}
         />
@@ -298,39 +333,65 @@ export default function AnalysisScreen() {
     </View>
   );
   return (
-    <FlatList
-      testID="analysis-scroll"
-      contentContainerStyle={{
-        padding: spacing.md,
-        gap: 12,
-        paddingBottom: spacing.xxl,
-        width: '100%',
-        maxWidth: 760,
-        alignSelf: 'center',
-      }}
-      data={expanded ? checked : []}
-      keyExtractor={(item) => item.bid_number}
-      ListHeaderComponent={header}
-      renderItem={({ item }) => (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={'Open ' + item.title}
-          onPress={() => openTender(item.bid_number)}
-          style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
+    <SafeAreaView style={{ flex: 1 }} edges={['bottom', 'left', 'right']}>
+      <FlatList
+        testID="analysis-scroll"
+        contentContainerStyle={{
+          padding: spacing.md,
+          gap: 12,
+          paddingBottom: spacing.xxl,
+          width: '100%',
+          maxWidth: 760,
+          alignSelf: 'center',
+        }}
+        data={expanded ? checked : []}
+        keyExtractor={(item) => item.bid_number}
+        ListHeaderComponent={header}
+        renderItem={({ item }) => (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={'Open ' + item.title}
+            onPress={() => openTender(item.bid_number)}
+            style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
+          >
+            <Card>
+              <AppText variant="caption" tone="accent">
+                {item.bid_number}
+              </AppText>
+              <AppText variant="headline" numberOfLines={2}>
+                {item.title}
+              </AppText>
+              {item.state !== 'incomplete' && item.state !== 'failed' ? (
+                <StatusPill status={item.state} />
+              ) : null}
+            </Card>
+          </Pressable>
+        )}
+      />
+      {phase === 'complete' && recs[0] ? (
+        <View
+          style={{
+            paddingVertical: 8,
+            paddingHorizontal: 18,
+            width: '100%',
+            maxWidth: 760,
+            alignSelf: 'center',
+          }}
         >
-          <Card>
-            <AppText variant="caption" tone="accent">
-              {item.bid_number}
-            </AppText>
-            <AppText variant="headline" numberOfLines={2}>
-              {item.title}
-            </AppText>
-            {item.state !== 'incomplete' && item.state !== 'failed' ? (
-              <StatusPill status={item.state} />
-            ) : null}
-          </Card>
-        </Pressable>
-      )}
-    />
+          <AppButton
+            label="Open top bid PDF"
+            kind="ink"
+            icon="open-outline"
+            onPress={() => {
+              const bid = recs[0]!.bid_number;
+              void api
+                .tender(bid)
+                .then((x) => (x.main_pdf_url ? openUrl(x.main_pdf_url) : openTender(bid)))
+                .catch(() => openTender(bid));
+            }}
+          />
+        </View>
+      ) : null}
+    </SafeAreaView>
   );
 }

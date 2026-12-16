@@ -174,6 +174,9 @@ test('Seller adds an unlisted product and reviews exemptions before any PDF job'
   });
   await page.goto('/');
   const tap = async (id) => page.getByTestId(id).click();
+  await expect(button(page, 'Choose my products')).toBeVisible();
+  await shot(page, 'welcome');
+  await tap('choose-products');
   await expect(page.getByText('What do you supply?', { exact: true })).toBeVisible();
   await button(page, 'Solar lights').click();
   await button(page, 'RO plants').click();
@@ -209,6 +212,28 @@ test('Seller adds an unlisted product and reviews exemptions before any PDF job'
   await expect(page.getByText('Rajasthan', { exact: true })).toBeAttached();
   await shot(page, 'supply-before');
   expect(requests.length).toBe(1);
+});
+
+test('Tour category cards open search and bookmarks survive navigation', async ({ page }) => {
+  await page.goto('/');
+  await button(page, 'Skip to search').click();
+  await button(page, 'Office tech').click();
+  await button(page, 'Search Desktops').click();
+  const results = page.getByTestId('results-list');
+  await expect(page.getByTestId('results-count')).toBeVisible();
+  const save = button(results, /^Save GEM\//).first();
+  const name = await save.getAttribute('aria-label');
+  await save.click();
+  await expect(button(results, 'Unsave ' + name.slice(5))).toBeVisible();
+  await page.goBack();
+  await page.getByRole('tab', { name: 'Saved' }).click();
+  await expect(page.getByText(name.slice(5), { exact: true })).toBeVisible();
+  await button(page, 'Unsave ' + name.slice(5)).click();
+  await expect(page.getByText(/Tap the bookmark/)).toBeVisible();
+  await page.getByRole('tab', { name: 'Activity' }).click();
+  await expect(button(page, 'Desktops')).toBeVisible();
+  await page.getByRole('tab', { name: 'Search' }).click();
+  await expect(page.getByTestId('search-input')).toBeVisible();
 });
 
 test('Settings offer the existing Android package only when its app link and file exist', async ({
