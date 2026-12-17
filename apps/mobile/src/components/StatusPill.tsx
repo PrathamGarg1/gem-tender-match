@@ -35,6 +35,7 @@ export function StatusPill({ status }: { status: ReadStatus }) {
         flexDirection: 'row',
         alignItems: 'center',
         alignSelf: 'flex-start',
+        maxWidth: '100%',
         gap: spacing.xs,
         backgroundColor: tone.bg,
         borderRadius: radius.pill,
@@ -43,7 +44,7 @@ export function StatusPill({ status }: { status: ReadStatus }) {
       }}
     >
       <Ionicons name={ICONS[status]} size={14} color={tone.fg} importantForAccessibility="no" />
-      <AppText variant="caption" style={{ color: tone.fg, fontWeight: '600' }}>
+      <AppText variant="caption" style={{ color: tone.fg, fontWeight: '600', flexShrink: 1 }}>
         {label}
       </AppText>
     </View>

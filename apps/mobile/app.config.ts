@@ -3,8 +3,8 @@ import type { ConfigContext, ExpoConfig } from 'expo/config';
 type AppEnv = 'development' | 'preview' | 'production';
 
 const APP_ENV = (process.env.APP_ENV ?? 'development') as AppEnv;
-const VERSION = process.env.APP_VERSION ?? '1.2.0';
-const ANDROID_VERSION_CODE = Number(process.env.ANDROID_VERSION_CODE ?? '2026121505');
+const VERSION = process.env.APP_VERSION ?? '1.2.1';
+const ANDROID_VERSION_CODE = Number(process.env.ANDROID_VERSION_CODE ?? '2026121701');
 // Play limits versionCode across all tracks for one package.
 const PLAY_VERSION_CODE_LIMIT = 2_100_000_000;
 const IOS_BUILD_NUMBER = process.env.IOS_BUILD_NUMBER ?? '1';

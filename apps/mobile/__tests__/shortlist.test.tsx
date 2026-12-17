@@ -35,7 +35,7 @@ it('starts one document job and ranks only after a valid final submit', async ()
   });
   await renderRouter('./app', { initialUrl: '/results?q=RO' });
   await fireEvent.press(await screen.findByTestId('find-best'));
-  await screen.findByText(/Confirm below to start checking PDFs/);
+  await screen.findByLabelText('Check PDFs & shortlist');
   expect(api.search.mock.calls.map(([body]) => body.start_analysis)).toEqual([false]);
   expect(api.rank).not.toHaveBeenCalled();
   expect(await loadJob(JOB_ID)).toBeNull();

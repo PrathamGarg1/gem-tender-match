@@ -108,7 +108,7 @@ export function ProductTile({
         style={{ fontSize: 12.5, marginTop: -5, textAlign: 'center', lineHeight: 16 }}
       >
         {pic
-          ? counts[name] === undefined
+          ? !counts[name]
             ? ''
             : counts[name].toLocaleString('en-IN') + (counts[name] === 1 ? ' tender' : ' tenders')
           : 'Your item'}

@@ -1,11 +1,11 @@
 import { Bookmark } from './Library';
-import { Rise } from './Tour';
+import { TenderArt } from './TenderArt';
 import { View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type { LabelledRequirement, Recommendation } from '@onbusiness/api-client';
 import { formatInr, formatIst } from '@onbusiness/shared-types';
 import { useTheme } from '../theme';
-import { AppButton, AppText, Banner, Card } from './ui';
+import { AppButton, AppText, Banner, Card, ProgressBar } from './ui';
 
 export function requirementText(req: LabelledRequirement | null | undefined): string {
   if (!req || req.status === 'absent') return 'Not stated';
@@ -42,10 +42,10 @@ function Fact({ label, value }: { label: string; value: string }) {
   const { spacing } = useTheme();
   return (
     <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: spacing.md }}>
-      <AppText variant="caption" tone="secondary">
+      <AppText variant="caption" tone="secondary" style={{ flex: 1 }}>
         {label}
       </AppText>
-      <AppText variant="caption" style={{ flexShrink: 1, textAlign: 'right' }}>
+      <AppText variant="caption" style={{ flex: 1, fontWeight: '600', textAlign: 'right' }}>
         {value}
       </AppText>
     </View>
@@ -75,96 +75,116 @@ export function RecommendationCard({
       : null;
   const within = required !== null && limit !== null && required <= limit;
   return (
-    <Card style={{ borderWidth: 0, padding: 6, backgroundColor: 'transparent' }}>
-      <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md }}>
-        <View
-          accessibilityLabel={
-            rulesOnly ? `Result ${rank}` : `Fit score ${rec.fit_score} out of 100`
-          }
-          style={{
-            minWidth: 56,
-            paddingVertical: spacing.xs,
-            borderRadius: radius.md,
-            alignItems: 'center',
-            backgroundColor: rec.strong_match ? colors.positiveSubtle : colors.primarySubtle,
-          }}
-        >
-          <AppText
-            variant="title"
-            style={{ color: rec.strong_match ? colors.onPositiveSubtle : colors.onPrimarySubtle }}
-          >
-            {rulesOnly ? '#' + rank : rec.fit_score}
-          </AppText>
-          <AppText
-            variant="caption"
-            style={{ color: rec.strong_match ? colors.onPositiveSubtle : colors.onPrimarySubtle }}
-          >
-            {rulesOnly ? 'result' : '/ 100'}
-          </AppText>
-        </View>
-        <View style={{ flex: 1, gap: spacing.xs }}>
+    <Card style={{ borderWidth: 1, borderRadius: 22, padding: 15, gap: 14 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <TenderArt title={rec.title} size={52} />
+        <View style={{ flex: 1, gap: 4 }}>
           <AppText variant="caption" tone="secondary">
-            {(rulesOnly ? '' : '#' + rank + '  ·  ') + rec.bid_number}
+            {rec.bid_number}
           </AppText>
-          <AppText variant="headline" accessibilityRole="header">
+          <AppText
+            variant="headline"
+            style={{ fontWeight: '700', letterSpacing: -0.4 }}
+            accessibilityRole="header"
+          >
             {rec.title}
           </AppText>
-          {rec.strong_match && !rulesOnly ? (
-            <AppText variant="caption" tone="positive" style={{ fontWeight: '700' }}>
-              Strong match
-            </AppText>
-          ) : null}
         </View>
         <Bookmark item={rec} />
       </View>
-      {required !== null && limit !== null ? (
-        <Rise>
-          <View
-            style={{
-              backgroundColor: within ? colors.primarySubtle : colors.cautionSubtle,
-              padding: 15,
-              borderRadius: 18,
-              gap: 9,
-            }}
+      <View
+        style={{
+          borderRadius: radius.lg,
+          backgroundColor: colors.primarySubtle,
+          gap: 9,
+          padding: 12,
+        }}
+      >
+        <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+          <AppText
+            accessibilityLabel={rulesOnly ? 'Result ' + rank : undefined}
+            variant="label"
+            style={{ flex: 1, color: colors.onPrimarySubtle }}
           >
-            <View style={{ flexDirection: 'row', gap: 10, alignItems: 'baseline' }}>
-              <View style={{ flex: 1, gap: 4 }}>
-                <AppText variant="caption">Required EMD</AppText>
-                <AppText variant="title">{formatInr(required)}</AppText>
-              </View>
-              <View style={{ alignItems: 'flex-end', gap: 4 }}>
-                <AppText variant="caption">Your limit</AppText>
-                <AppText variant="label">{formatInr(limit)}</AppText>
-              </View>
-            </View>
-            <View style={{ flexDirection: 'row', gap: 2 }}>
-              {Array.from({ length: 32 }, (_, i) => (
-                <View
-                  key={i}
-                  style={{
-                    height: 21,
-                    flex: 1,
-                    borderRadius: 3,
-                    backgroundColor:
-                      i < Math.round((required * 32) / Math.max(1, limit))
-                        ? within
-                          ? colors.primary
-                          : colors.danger
-                        : colors.borderStrong,
-                    opacity: i < Math.round((required * 32) / Math.max(1, limit)) ? 1 : 0.24,
-                  }}
-                />
-              ))}
-            </View>
-            <AppText variant="label" tone={within ? 'accent' : 'danger'}>
-              {required === limit
-                ? 'At your EMD limit'
-                : formatInr(Math.abs(required - limit)) +
-                  (within ? ' below' : ' above') +
-                  ' your EMD limit'}
+            {'#' +
+              rank +
+              (rulesOnly
+                ? ' in search order'
+                : rec.strong_match && !rec.blockers.length
+                  ? ' · Strong match'
+                  : ' · Match score')}
+          </AppText>
+          {!rulesOnly ? (
+            <AppText
+              variant="headline"
+              style={{ color: colors.onPrimarySubtle, fontWeight: '700' }}
+            >
+              {rec.fit_score + ' / 100'}
+            </AppText>
+          ) : null}
+        </View>
+        {!rulesOnly ? (
+          <ProgressBar
+            label={'Fit score ' + rec.fit_score + ' out of 100'}
+            value={rec.fit_score / 100}
+          />
+        ) : null}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <Ionicons name="time-outline" color={colors.onPrimarySubtle} size={16} />
+          <AppText variant="caption" style={{ flex: 1, color: colors.onPrimarySubtle }}>
+            {'Closes ' + formatIst(rec.end_at)}
+          </AppText>
+        </View>
+      </View>
+      {rec.blockers.length > 0 ? (
+        <View
+          style={{ backgroundColor: colors.dangerSubtle, borderRadius: 16, padding: 12, gap: 9 }}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <TenderArt kind="risks" size={36} />
+            <AppText variant="label" tone="danger" style={{ flex: 1 }}>
+              Possible disqualification risks
             </AppText>
           </View>
-        </Rise>
+          {rec.blockers.map((blocker, i) => (
+            <AppText key={i} variant="callout">
+              {blocker}
+            </AppText>
+          ))}
+        </View>
+      ) : null}
+      {required !== null && limit !== null ? (
+        <View
+          style={{
+            backgroundColor: within ? colors.surface : colors.cautionSubtle,
+            padding: 10,
+            borderRadius: 14,
+            gap: 7,
+          }}
+        >
+          <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+            <TenderArt kind="limits" size={40} />
+            <View style={{ flex: 1, gap: 3 }}>
+              <AppText variant="caption" tone="secondary">
+                Required EMD
+              </AppText>
+              <AppText variant="headline">{formatInr(required)}</AppText>
+            </View>
+            <View style={{ flex: 1, gap: 3, alignItems: 'flex-end' }}>
+              <AppText variant="caption" tone="secondary">
+                Your limit
+              </AppText>
+              <AppText variant="headline">{formatInr(limit)}</AppText>
+            </View>
+          </View>
+          <AppText variant="label" tone={within ? 'accent' : 'danger'}>
+            {required === limit
+              ? 'At your EMD limit'
+              : formatInr(Math.abs(required - limit)) +
+                (within ? ' below' : ' above') +
+                ' your EMD limit'}
+          </AppText>
+        </View>
       ) : null}
       {rec.headline && !rec.title.toLowerCase().includes(rec.headline.trim().toLowerCase()) ? (
         <AppText variant="body">{rec.headline}</AppText>
@@ -191,13 +211,6 @@ export function RecommendationCard({
             ))}
         </View>
       ) : null}
-      {rec.blockers.length > 0 ? (
-        <Banner
-          tone="danger"
-          title="Possible disqualification risks"
-          message={rec.blockers.join('\n')}
-        />
-      ) : null}
       {rec.cautions.length > 0 ? (
         <Banner tone="caution" title="Check before bidding" message={rec.cautions.join('\n')} />
       ) : null}
@@ -209,14 +222,20 @@ export function RecommendationCard({
           paddingTop: spacing.md,
         }}
       >
-        <Fact label="Earnest money (EMD)" value={requirementText(rec.emd)} />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <TenderArt kind="eligibility" size={32} />
+          <AppText variant="headline">Eligibility</AppText>
+        </View>
+        {required === null || limit === null ? (
+          <Fact label="Earnest money (EMD)" value={requirementText(rec.emd)} />
+        ) : null}
         <Fact label="Guarantee (ePBG)" value={requirementText(rec.epbg)} />
         <Fact label="Startup relaxation" value={requirementText(rec.startup_relaxation)} />
         <Fact label="MSE relaxation" value={requirementText(rec.mse_relaxation)} />
-        <Fact label="Closes" value={formatIst(rec.end_at)} />
       </View>
       <AppButton
-        kind="secondary"
+        kind="primary"
+        style={{ borderRadius: 14 }}
         icon="document-text-outline"
         label="Open tender detail"
         onPress={() => onOpen(rec.bid_number)}

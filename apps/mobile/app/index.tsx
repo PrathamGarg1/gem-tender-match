@@ -63,6 +63,8 @@ export default function Home() {
     }
   };
   const [query, setQuery] = useState('');
+  const searchField = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const [promptQuery, setPromptQuery] = useState(false);
   const [recent, setRecent] = useState<string[]>([]);
   const [resumable, setResumable] = useState<StoredJob | null>(null);
   const [order, setOrder] = useState<Order>('closing_soon');
@@ -184,11 +186,16 @@ export default function Home() {
 
   const submit = (text: string) => {
     const q = text.trim();
-    if (q.length < 2) return;
+    if (q.length < 2) {
+      setPromptQuery(true);
+      searchField.current?.focus();
+      return;
+    }
+    setPromptQuery(false);
     router.push({ pathname: '/results', params: { q } });
   };
   const openTender = useCallback((bid: string) => router.push(tenderHref(bid)), [router]);
-  const enabled = query.trim().length >= 2;
+
   const header = (
     <>
       <View style={{ backgroundColor: colors.background }}>
@@ -235,27 +242,26 @@ export default function Home() {
               flexDirection: 'row',
               alignItems: 'center',
               backgroundColor: colors.surface,
-              borderRadius: 36,
-              borderWidth: 1,
-              borderColor: colors.border,
-              padding: 4,
+              borderRadius: 22,
+              borderWidth: 2,
+              borderColor: colors.primary,
+              padding: 5,
               paddingLeft: spacing.md,
-              marginTop: spacing.sm,
+              marginTop: 6,
+              gap: 4,
             }}
           >
-            <Ionicons
-              name="search"
-              size={21}
-              color={colors.textSecondary}
-              importantForAccessibility="no"
-            />
             <TextInput
+              ref={searchField}
               testID="search-input"
               accessibilityLabel="What do you sell?"
-              placeholder="Product or GeM bid no."
+              placeholder="Product or bid no."
               placeholderTextColor={colors.textSecondary}
               value={query}
-              onChangeText={setQuery}
+              onChangeText={(text) => {
+                setQuery(text);
+                if (text.trim().length >= 2) setPromptQuery(false);
+              }}
               onSubmitEditing={() => submit(query)}
               returnKeyType="search"
               autoCapitalize="none"
@@ -265,7 +271,6 @@ export default function Home() {
                 flex: 1,
                 minWidth: 0,
                 minHeight: 48,
-                paddingHorizontal: spacing.sm,
                 color: colors.textPrimary,
                 fontSize: type.body.fontSize,
               }}
@@ -274,25 +279,30 @@ export default function Home() {
               testID="search-submit"
               accessibilityRole="button"
               accessibilityLabel="Search tenders"
-              accessibilityState={{ disabled: !enabled }}
               onPress={() => submit(query)}
-              disabled={!enabled}
               style={({ pressed }) => ({
-                width: 48,
-                height: 48,
+                minHeight: 48,
+                maxWidth: '48%',
+                paddingHorizontal: 15,
+                borderRadius: 16,
+                flexDirection: 'row',
                 alignItems: 'center',
                 justifyContent: 'center',
-                borderRadius: 32,
-                backgroundColor: enabled
-                  ? pressed
-                    ? colors.primaryPressed
-                    : colors.primary
-                  : colors.primary,
+                gap: 6,
+                backgroundColor: pressed ? colors.primaryPressed : colors.primary,
               })}
             >
-              <Ionicons name="arrow-forward" color={colors.onPrimary} size={23} />
+              <Ionicons name="search" color={colors.onPrimary} size={19} />
+              <AppText style={{ fontWeight: '700', color: colors.onPrimary, flexShrink: 1 }}>
+                Search
+              </AppText>
             </Pressable>
           </View>
+          {promptQuery && (
+            <AppText variant="callout" tone="accent" accessibilityLiveRegion="polite">
+              Enter at least 2 characters, like RO or AC.
+            </AppText>
+          )}
           {recent.length > 0 && query.length > 0 && (
             <ScrollView
               horizontal

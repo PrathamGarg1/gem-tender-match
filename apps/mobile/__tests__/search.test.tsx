@@ -66,13 +66,15 @@ describe('home and search', () => {
     const api = installApi();
     api.search.mockResolvedValue(searchResponse(50, false));
     const router = await renderRouter('./app', { initialUrl: '/' });
+    await fireEvent.press(await screen.findByTestId('search-submit'));
+    expect(screen.getByText(/Enter at least 2 characters/)).toBeTruthy();
+    expect(api.search).not.toHaveBeenCalled();
     await fireEvent.changeText(await screen.findByTestId('search-input'), '  RO plant ');
+    expect(screen.queryByText(/Enter at least 2 characters/)).toBeNull();
     await fireEvent.press(screen.getByTestId('search-submit'));
     await waitFor(() => expect(router.getPathname()).toBe('/results'));
     expect(router.getSearchParams()).toEqual({ q: 'RO plant' });
-    expect(await screen.findByTestId('results-count')).toHaveTextContent(
-      '50 results ranked by title and category',
-    );
+    expect(await screen.findByTestId('results-count')).toHaveTextContent('50 open tenders');
     expect(api.search).toHaveBeenCalledTimes(1);
     expect(api.search).toHaveBeenCalledWith({
       query: 'RO plant',
@@ -81,7 +83,7 @@ describe('home and search', () => {
     });
     expect(api.job).not.toHaveBeenCalled();
     expect(api.rank).not.toHaveBeenCalled();
-    expect(screen.getByLabelText('Get important points')).toBeTruthy();
+    expect(screen.getByLabelText('Advanced Search')).toBeTruthy();
   });
 
   it('keeps recent searches on the device only', async () => {
@@ -103,7 +105,7 @@ describe('home and search', () => {
       await screen.findByText('You appear to be offline. Check your connection and try again.'),
     ).toBeTruthy();
     await fireEvent.press(screen.getByLabelText('Try again'));
-    expect(await screen.findByTestId('results-count')).toHaveTextContent(/^5 results ranked /);
+    expect(await screen.findByTestId('results-count')).toHaveTextContent(/^5 open tenders/);
   });
 
   it('shows an empty state with acronym guidance', async () => {

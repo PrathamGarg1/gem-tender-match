@@ -19,7 +19,7 @@ export const Counts = createContext<Record<string, number>>({});
 export function Count({ names }: { names: string[] }) {
   const totals = useContext(Counts);
   const n = names.reduce((s, k) => s + (totals[k] ?? 0), 0);
-  if (!names.some((k) => totals[k] !== undefined)) return null;
+  if (!n) return null;
   return (
     <AppText
       style={{ fontSize: 13, lineHeight: 16, color: productColors.groupText, letterSpacing: -0.2 }}
@@ -47,7 +47,7 @@ export function Rise({
     value.setValue(0);
     const a = Animated.timing(value, {
       toValue: 1,
-      duration: 420,
+      duration: 260,
       delay,
       useNativeDriver: Platform.OS !== 'web',
     });

@@ -1,3 +1,4 @@
+import { within } from '@testing-library/react-native';
 import { Alert } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 import { fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
@@ -247,7 +248,10 @@ describe('tender detail', () => {
     expect(screen.getByText('PDF · 3 pages · 3 read by OCR')).toBeTruthy();
 
     expect(screen.queryByText('RO plant 500 LPH qty 2 Nos')).toBeNull();
-    await fireEvent.press(screen.getAllByLabelText('Show source (1)')[0]!);
+    await fireEvent.press(screen.getByLabelText('Jump to Items'));
+    await fireEvent.press(
+      within(screen.getByTestId('detail-items')).getByLabelText('Show source (1)'),
+    );
     expect(screen.getByText('RO plant 500 LPH qty 2 Nos')).toBeTruthy();
     expect(screen.getByText('specs.pdf · page 4 · read by OCR')).toBeTruthy();
     await fireEvent.press(screen.getByLabelText('Open original file'));
@@ -272,9 +276,10 @@ describe('tender detail', () => {
       }),
     );
     await renderRouter('./app', { initialUrl: `/tender/${encodeURIComponent(bid(1))}` });
-    expect(await screen.findByTestId('not-read')).toHaveTextContent(
-      /read when it is part of an analysis/,
-    );
+    await fireEvent.press(await screen.findByTestId('check-one'));
+    expect(await screen.findByText('Does this tender fit?')).toBeTruthy();
+    expect(screen.getByLabelText('Check this tender')).toBeTruthy();
+    expect(api.search).not.toHaveBeenCalled();
   });
 });
 

@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { openUrl } from '../../src/document';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { picks } from '../../src/products';
-import { Image, FlatList, View, Pressable, ActivityIndicator } from 'react-native';
+import { CheckIllustration, TenderArt } from '../../src/components/TenderArt';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { FlatList, View, Pressable } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import type { AnalysisCandidate } from '@onbusiness/api-client';
 import { TERMINAL_READ_STATUSES } from '@onbusiness/shared-types';
 import { useAnalysis } from '../../src/analysis';
 import { useApi } from '../../src/api';
@@ -73,7 +75,7 @@ export default function AnalysisScreen() {
   const api = useApi();
   const router = useRouter();
   const { spacing, colors } = useTheme();
-  const [expanded, setExpanded] = useState(false);
+
   const params = useLocalSearchParams<{ jobId: string }>();
   const jobId = decodeBid(params.jobId);
   const state = useAnalysis(api, jobId);
@@ -92,6 +94,16 @@ export default function AnalysisScreen() {
   }, [jobId, state.phase]);
   const openTender = useCallback((bid: string) => router.push(tenderHref(bid)), [router]);
   const { job, best, phase } = state;
+
+  const list = useRef<FlatList<AnalysisCandidate>>(null);
+  const previousPhase = useRef(phase);
+  useEffect(() => {
+    // The shortlist replaces the progress header, even if the seller was reading further down.
+    if (phase === 'complete' && previousPhase.current !== 'complete') {
+      list.current?.scrollToOffset({ offset: 0, animated: false });
+    }
+    previousPhase.current = phase;
+  }, [phase]);
 
   if (phase === 'preferences') {
     return (
@@ -149,47 +161,59 @@ export default function AnalysisScreen() {
   const recs = best?.recommendations ?? best?.best_three ?? [];
   const rulesOnly = best?.ranking_method === 'rules';
   const working = phase === 'processing' || phase === 'ranking' || phase === 'loading';
-  const checked =
-    job?.candidates.filter((c) => c.state !== 'not_read' && c.is_open !== false) ?? [];
+  // The server marks additional batches as they start. Show all open candidates, including
+  // those outside the active batch, without claiming their PDFs have already been checked.
+  const available = job?.candidates.filter((c) => c.is_open !== false) ?? [];
   const title = phase === 'ranking' ? 'Comparing your preferences' : 'Checking bid documents';
-  const current = batch
-    .filter((c) => !TERMINAL_READ_STATUSES.has(c.state) && c.state !== 'queued')
-    .slice(0, 3);
-
   const header = (
     <View style={{ gap: spacing.md }}>
       {state.query ? (
-        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-          <View style={{ flex: 1, gap: spacing.xs }}>
-            <AppText
-              style={{ fontSize: 29, lineHeight: 33, fontWeight: '700', letterSpacing: -1.3 }}
-              accessibilityRole="header"
-            >
-              {phase === 'complete' && recs.length && !rulesOnly
-                ? recs.length + ' worth a look'
-                : state.query}
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 10,
+            backgroundColor: colors.primarySubtle,
+            borderRadius: 22,
+            padding: 16,
+          }}
+        >
+          <View style={{ flex: 1, gap: 5 }}>
+            <AppText variant="label" tone="accent" numberOfLines={2}>
+              {state.query}
             </AppText>
-            <AppText variant="callout" tone="secondary">
-              {phase === 'complete'
-                ? best?.processed_candidates === 1
-                  ? recs.length
-                    ? '1 tender shortlisted'
-                    : '1 tender checked'
-                  : recs.length + ' shortlisted from ' + best?.processed_candidates + ' tenders'
-                : 'Personalised tender analysis'}
-            </AppText>
-            {phase === 'complete' && recs.length && !rulesOnly ? (
-              <AppText tone="secondary">{state.query}</AppText>
+            {phase === 'complete' && best ? (
+              <>
+                <AppText
+                  accessibilityRole="header"
+                  style={{ fontSize: 25, lineHeight: 29, fontWeight: '700', letterSpacing: -0.85 }}
+                >
+                  {recs.length
+                    ? rulesOnly
+                      ? 'Search matches'
+                      : 'Your best matches'
+                    : 'Checks complete'}
+                </AppText>
+                <AppText variant="callout" tone="secondary">
+                  {best.processed_candidates === 1
+                    ? recs.length
+                      ? '1 tender shortlisted'
+                      : '1 tender checked'
+                    : recs.length + ' shortlisted from ' + best.processed_candidates + ' tenders'}
+                </AppText>
+              </>
+            ) : working ? (
+              <AppText
+                variant="headline"
+                accessibilityRole="header"
+                accessibilityLiveRegion="polite"
+                testID="progress-title"
+              >
+                {title}
+              </AppText>
             ) : null}
           </View>
-          <Image
-            resizeMode="contain"
-            source={
-              picks.find((p) => p.name.toLowerCase() === state.query?.toLowerCase())?.image ??
-              require('../../assets/supply/lens.webp')
-            }
-            style={{ width: 90, height: 90 }}
-          />
+          <CheckIllustration size={76} />
         </View>
       ) : null}
       {state.offline && phase === 'complete' ? (
@@ -229,16 +253,10 @@ export default function AnalysisScreen() {
         />
       ) : null}
       {working && job ? (
-        <Card style={{ gap: spacing.md }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
-            <ActivityIndicator color={colors.primary} />
-            <AppText
-              variant="headline"
-              style={{ flex: 1 }}
-              testID="progress-title"
-              accessibilityLiveRegion="polite"
-            >
-              {title}
+        <View style={{ gap: 10 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+            <AppText variant="label" style={{ flex: 1 }}>
+              {phase === 'ranking' ? 'Ranking matches' : 'PDF checks'}
             </AppText>
             <AppText variant="label" tone="accent">
               {done + ' / ' + total}
@@ -251,21 +269,13 @@ export default function AnalysisScreen() {
           <AppText variant="callout" tone="secondary">
             {phase === 'ranking'
               ? 'Selecting up to five matches for your business.'
-              : 'You can leave this screen. Reopen your analysis from the home page.'}
+              : 'Open any tender while we check the PDFs.'}
           </AppText>
           {config.pushAvailable && phase === 'processing' ? <AlertStatus jobId={jobId} /> : null}
-          {current.map((c) => (
-            <View key={c.bid_number} style={{ gap: spacing.xs }}>
-              <AppText variant="callout" numberOfLines={1}>
-                {c.title}
-              </AppText>
-              <StatusPill status={c.state} />
-            </View>
-          ))}
-        </Card>
+        </View>
       ) : null}
       {phase === 'loading' && !job ? <Skeleton lines={5} testID="analysis-skeleton" /> : null}
-      {best?.status === 'expanding' ? (
+      {working && best?.status === 'expanding' ? (
         <Banner
           testID="expanding"
           tone="info"
@@ -284,13 +294,9 @@ export default function AnalysisScreen() {
           action={{ label: 'Back to search', onPress: () => router.replace('/') }}
         />
       ) : null}
-      {recs.length ? (
+      {phase === 'complete' && recs.length && (rulesOnly || !state.query) ? (
         <SectionTitle>
-          {phase === 'complete'
-            ? rulesOnly
-              ? 'Matches by search relevance'
-              : 'Your best matches'
-            : 'Best so far'}
+          {rulesOnly ? 'Matches by search relevance' : 'Your best matches'}
         </SectionTitle>
       ) : null}
       {rulesOnly && recs.length ? (
@@ -299,42 +305,45 @@ export default function AnalysisScreen() {
           kept the search order.
         </AppText>
       ) : null}
-      {recs.map((rec, i) => (
-        <RecommendationCard
-          key={rec.bid_number}
-          rec={rec}
-          rank={i + 1}
-          limit={emdLimit}
-          rulesOnly={rulesOnly}
-          onOpen={openTender}
-        />
-      ))}
+      {phase === 'complete' &&
+        recs.map((rec, i) => (
+          <RecommendationCard
+            key={rec.bid_number}
+            rec={rec}
+            rank={i + 1}
+            limit={emdLimit}
+            rulesOnly={rulesOnly}
+            onOpen={openTender}
+          />
+        ))}
       {phase === 'complete' && recs.length ? (
         <AppText variant="caption" tone="secondary" testID="complete-note">
           Verify eligibility in the original documents before bidding. We never suggest a bid price.
         </AppText>
       ) : null}
-      {checked.length ? (
-        <AppButton
-          kind="secondary"
-          icon={expanded ? 'chevron-up' : 'chevron-down'}
-          label={
-            checked.length === 1
-              ? expanded
-                ? 'Hide tender'
-                : 'View tender'
-              : expanded
-                ? 'Hide all tenders'
-                : 'View all ' + checked.length + ' tenders'
-          }
-          onPress={() => setExpanded(!expanded)}
-        />
+      {available.length ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <AppText
+            variant="title"
+            accessibilityRole="header"
+            testID="all-tenders"
+            style={{ flex: 1, fontWeight: '700', letterSpacing: -0.5 }}
+          >
+            {available.length === 1 ? '1 tender' : 'All ' + available.length + ' tenders'}
+          </AppText>
+          {working ? (
+            <AppText tone="accent" variant="caption" accessibilityLiveRegion="polite">
+              Updating live
+            </AppText>
+          ) : null}
+        </View>
       ) : null}
     </View>
   );
   return (
     <SafeAreaView style={{ flex: 1 }} edges={['bottom', 'left', 'right']}>
       <FlatList
+        ref={list}
         testID="analysis-scroll"
         contentContainerStyle={{
           padding: spacing.md,
@@ -344,7 +353,7 @@ export default function AnalysisScreen() {
           maxWidth: 760,
           alignSelf: 'center',
         }}
-        data={expanded ? checked : []}
+        data={available}
         keyExtractor={(item) => item.bid_number}
         ListHeaderComponent={header}
         renderItem={({ item }) => (
@@ -354,16 +363,37 @@ export default function AnalysisScreen() {
             onPress={() => openTender(item.bid_number)}
             style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
           >
-            <Card>
-              <AppText variant="caption" tone="accent">
-                {item.bid_number}
-              </AppText>
-              <AppText variant="headline" numberOfLines={2}>
-                {item.title}
-              </AppText>
-              {item.state !== 'incomplete' && item.state !== 'failed' ? (
-                <StatusPill status={item.state} />
-              ) : null}
+            <Card
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                borderRadius: 18,
+                borderWidth: 1,
+                gap: 12,
+                padding: 13,
+              }}
+            >
+              <TenderArt title={item.title} size={48} />
+              <View style={{ flex: 1, gap: 5 }}>
+                <AppText variant="caption" tone="secondary">
+                  {item.bid_number}
+                </AppText>
+                <AppText variant="headline" numberOfLines={2}>
+                  {item.title}
+                </AppText>
+                {working &&
+                best?.status === 'expanding' &&
+                recs[0]?.bid_number === item.bid_number &&
+                !rulesOnly ? (
+                  <AppText variant="label" tone="accent">
+                    Best so far
+                  </AppText>
+                ) : null}
+                {item.state !== 'incomplete' && item.state !== 'failed' ? (
+                  <StatusPill status={item.state} />
+                ) : null}
+              </View>
+              <Ionicons name="chevron-forward" color={colors.primary} size={19} />
             </Card>
           </Pressable>
         )}

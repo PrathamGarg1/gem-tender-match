@@ -41,6 +41,7 @@ def seed_demo_catalog(state: FakeGemState, base_url: str, *, per_family: int = 6
                 f"Technical Specification for tender lot {n}: {title}",
                 f"Consignee: Executive Engineer, {name}, {region} {pin}",
                 "Installation and commissioning at site is mandatory",
+                "The buyer may inspect the goods before dispatch",
             ]
             links: list[str] = []
             if n % 4 == 0:

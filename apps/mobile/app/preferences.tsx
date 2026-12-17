@@ -1,4 +1,5 @@
 import { picks } from '../src/products';
+import { CheckIllustration, IllustratedHeading } from '../src/components/TenderArt';
 import { useEffect, useRef, useState } from 'react';
 import { productColors } from '@onbusiness/design-tokens';
 import { Stack } from 'expo-router';
@@ -61,12 +62,14 @@ export default function Preferences() {
   const { spacing, colors } = useTheme();
   const params = useLocalSearchParams<{ q?: string; v?: string }>();
   const query = typeof params.q === 'string' ? params.q.trim() : '';
+  const single = /^GEM\/\d{4}\/[BR]\/\d+$/i.test(query);
   const version =
     typeof params.v === 'string' && /^\d{1,12}$/.test(params.v) ? Number(params.v) : undefined;
   const [prefs, setPrefs] = useState<LocalSellerPreferences | null>(null);
   const [emd, setEmd] = useState('');
   const [turnover, setTurnover] = useState('');
   const [years, setYears] = useState('');
+  const [showPrivacy, setShowPrivacy] = useState(false);
   const [statesOpen, setStatesOpen] = useState(false);
   const [stateFilter, setStateFilter] = useState('');
   const [busy, setBusy] = useState(false);
@@ -194,7 +197,7 @@ export default function Preferences() {
       style={{ flex: 1, backgroundColor: colors.background }}
       edges={['bottom', 'left', 'right']}
     >
-      <Stack.Screen options={{ title: query ? 'Get important points' : 'Business profile' }} />
+      <Stack.Screen options={{ title: query ? 'Advanced Search' : 'Business profile' }} />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={{ flex: 1 }}
@@ -214,45 +217,53 @@ export default function Preferences() {
           <View style={{ gap: spacing.sm }}>
             {query ? (
               <>
-                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                  <View style={{ flex: 1, gap: 9 }}>
-                    <AppText variant="label" tone="accent">
-                      {query}
-                    </AppText>
-                    <AppText
-                      accessibilityRole="header"
-                      style={{
-                        fontSize: 32,
-                        lineHeight: 34,
-                        letterSpacing: -1.4,
-                        fontWeight: '700',
-                      }}
-                    >
-                      What matters for this bid?
-                    </AppText>
-                  </View>
-                  <Image
-                    source={require('../assets/supply/lens.webp')}
-                    resizeMode="contain"
-                    style={{ width: 96, height: 100 }}
-                  />
-                </View>
-                <AppText tone="secondary">
-                  Describe capacity, model, certificates or your nearest city in English or
-                  Hinglish. More detail helps rank the right tenders.
-                </AppText>
-                <AppText
-                  variant="label"
-                  tone="accent"
-                  style={{ backgroundColor: colors.primarySubtle, padding: 11, borderRadius: 14 }}
+                <View
+                  style={{
+                    backgroundColor: colors.primarySubtle,
+                    borderRadius: 23,
+                    padding: 16,
+                    gap: 10,
+                  }}
                 >
-                  {[
-                    selected.join(', ') || 'All India',
-                    prefs.mse ? 'MSE' : null,
-                    prefs.dpiit_startup ? 'Startup' : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <View style={{ flex: 1, gap: 6 }}>
+                      <AppText variant="label" tone="accent">
+                        {query}
+                      </AppText>
+                      <AppText
+                        accessibilityRole="header"
+                        style={{
+                          fontSize: 26,
+                          lineHeight: 29,
+                          letterSpacing: -1,
+                          fontWeight: '700',
+                        }}
+                      >
+                        {single ? 'Does this tender fit?' : 'Which tenders fit your business?'}
+                      </AppText>
+                    </View>
+                    <CheckIllustration size={86} />
+                  </View>
+                  <AppText variant="callout">
+                    We’ll check {single ? 'this bid' : 'the PDFs'} against your limits and flag
+                    anything that could rule you out.
+                  </AppText>
+                  <AppText variant="label" tone="accent">
+                    {[
+                      selected.join(', ') || 'All India',
+                      prefs.mse ? 'MSE' : null,
+                      prefs.dpiit_startup ? 'Startup' : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </AppText>
+                </View>
+                <AppText variant="headline" style={{ marginTop: 8 }}>
+                  What should we look for?
+                </AppText>
+                <AppText variant="callout" tone="secondary">
+                  Add your city, capacity or certificates in English or Hinglish. Be as specific as
+                  you like.
                 </AppText>
               </>
             ) : (
@@ -278,7 +289,7 @@ export default function Preferences() {
                     color: colors.textPrimary,
                   }}
                   placeholderTextColor={colors.textSecondary}
-                  placeholder="EMD ₹35,000 tak, average turnover 10 lakh hai aur 2 saal ka experience hai."
+                  placeholder="For example, I can deliver within 50 km of Jaipur and include installation."
                   multiline
                   maxLength={CAPABILITY_LIMIT}
                   value={prefs.capabilities}
@@ -312,25 +323,16 @@ export default function Preferences() {
               </>
             ) : null}
           </View>
-          <Card
-            style={{
-              gap: spacing.md,
-              borderWidth: 0,
-              padding: 4,
-              backgroundColor: colors.background,
-            }}
-          >
-            <AppText variant="headline" accessibilityRole="header">
-              Your limits
-            </AppText>
-            <AppText variant="caption" tone="secondary">
-              Add your maximum deposit, average turnover or years of experience. Leave blank for no
-              limit.
-            </AppText>
+          <Card style={{ gap: spacing.md, borderRadius: 22, borderWidth: 1 }}>
+            <IllustratedHeading
+              kind="limits"
+              title="Your limits"
+              subtitle="Leave a field blank to skip it."
+            />
             <View
               style={{
                 borderRadius: 20,
-                backgroundColor: colors.surfaceSunken,
+                backgroundColor: colors.primarySubtle,
                 paddingHorizontal: 15,
               }}
             >
@@ -372,7 +374,7 @@ export default function Preferences() {
                         fontSize: 16,
                       }}
                       accessibilityLabel={label}
-                      placeholder="Add  ✎"
+                      placeholder="Add"
                       placeholderTextColor={colors.primary}
                       value={value}
                       onChangeText={change}
@@ -386,6 +388,13 @@ export default function Preferences() {
                 </View>
               ))}
             </View>
+          </Card>
+          <Card style={{ gap: spacing.md, borderRadius: 22, borderWidth: 1 }}>
+            <IllustratedHeading
+              kind="eligibility"
+              title="Exemptions"
+              subtitle="We’ll check what each tender allows."
+            />
             <TriChoice
               testID="startup"
               label="DPIIT-recognised startup?"
@@ -414,7 +423,7 @@ export default function Preferences() {
               />
             ) : null}
             <View style={{ gap: spacing.sm }}>
-              <AppText variant="label">States you can serve</AppText>
+              <IllustratedHeading kind="place" title="States you can serve" />
               <AppText variant="caption" tone="secondary">
                 {selected.length
                   ? selected.length + ' selected. Tap again to remove.'
@@ -464,13 +473,6 @@ export default function Preferences() {
             </View>
           </Card>
 
-          <AppText variant="caption" tone="secondary">
-            {Platform.OS === 'web'
-              ? 'This tab keeps your profile in memory until reload.'
-              : 'Your profile is saved on this device.'}{' '}
-            When you confirm a shortlist, our server sends the search and your answers to Amazon
-            Bedrock in the US for ranking. Leave out personal and confidential details.
-          </AppText>
           {alertsAvailable ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.md }}>
               <Image
@@ -498,21 +500,45 @@ export default function Preferences() {
               />
             </View>
           ) : null}
+          {query ? (
+            <View>
+              <AppButton
+                kind="ghost"
+                icon="shield-checkmark-outline"
+                label={showPrivacy ? 'Hide privacy details' : 'How your answers are used'}
+                onPress={() => setShowPrivacy((v) => !v)}
+              />
+              {showPrivacy ? (
+                <AppText variant="callout" tone="secondary">
+                  When you start the check, Amazon Bedrock in the US processes your search, answers
+                  and bid summaries to rank matches. Share only business details needed for the
+                  search.
+                </AppText>
+              ) : null}
+            </View>
+          ) : null}
         </ScrollView>
         <View style={{ width: '100%', maxWidth: 760, alignSelf: 'center', padding: 14, gap: 6 }}>
           {error ? <Banner testID="prefs-error" tone="danger" message={error} /> : null}
-          {query ? (
-            <AppText variant="caption" tone="secondary" style={{ textAlign: 'center' }}>
-              {started ? 'Document checks have started. ' : ''}Confirm below to start checking PDFs
-              for technical disqualification risks. Your answers go to Amazon Bedrock in the US for
-              ranking.
+          {started ? (
+            <AppText variant="caption" tone="secondary">
+              Document checks have started.
             </AppText>
           ) : null}
           <AppButton
             testID="prefs-submit"
-            kind="ink"
-            icon={query ? 'arrow-forward' : 'save-outline'}
-            label={query ? 'Read PDFs and get important points' : 'Save preferences'}
+            kind="primary"
+            style={{ borderRadius: 18, minHeight: 56 }}
+            icon={query ? 'document-text-outline' : 'save-outline'}
+            label={
+              query
+                ? started
+                  ? 'Continue PDF checks'
+                  : single
+                    ? 'Check this tender'
+                    : 'Check PDFs & shortlist'
+                : 'Save preferences'
+            }
             busy={busy}
             disabled={disabled}
             onPress={() => {

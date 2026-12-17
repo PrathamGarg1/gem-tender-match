@@ -58,7 +58,11 @@ describe('seller preferences', () => {
     api.job.mockResolvedValue(jobState('processing', 10, 2));
     const router = await renderRouter('./app', { initialUrl: '/preferences?q=RO%20plant' });
 
-    expect(await screen.findByText(/search and your answers to Amazon Bedrock/)).toBeTruthy();
+    expect(await screen.findByText('How your answers are used')).toBeTruthy();
+    expect(screen.queryByText(/Amazon Bedrock/)).toBeNull();
+    await fireEvent.press(screen.getByLabelText('How your answers are used'));
+    expect(screen.getByText(/Amazon Bedrock in the US/)).toBeTruthy();
+    expect(api.search).not.toHaveBeenCalled();
     expect(screen.queryByLabelText('Maharashtra')).toBeNull();
     await fireEvent.press(screen.getByLabelText('Show all states and union territories'));
     await fireEvent.press(screen.getByLabelText('Maharashtra'));
@@ -183,6 +187,9 @@ describe('analysis progress and adaptive expansion', () => {
     await renderRouter('./app', { initialUrl: `/analysis/${JOB_ID}` });
     expect(await screen.findByTestId('progress-title')).toHaveTextContent('Checking bid documents');
     expect(screen.getByLabelText('3 of 10 tenders checked')).toBeTruthy();
+    expect(screen.getByText('All 10 tenders')).toBeTruthy();
+    expect(screen.getByLabelText('Open RO plant 500 LPH supply 1')).toBeTruthy();
+    expect(screen.queryByText(/View all .*tenders/)).toBeNull();
     expect(screen.getAllByLabelText('Status: OCR on scanned pages').length).toBeGreaterThan(0);
 
     await advance(2000);
@@ -191,6 +198,7 @@ describe('analysis progress and adaptive expansion', () => {
     expect(await screen.findByTestId('expanding')).toHaveTextContent(
       /Reading candidates 11-20 next/,
     );
+    expect(screen.getByText('Best so far')).toBeTruthy();
     // The server forgets a registration once it notifies, so each expansion batch registers again.
     await waitFor(() => expect(api.registerNotification).toHaveBeenCalledTimes(1));
     expect(api.registerNotification.mock.calls[0]![0]).toBe(JOB_ID);

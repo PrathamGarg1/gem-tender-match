@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { picks } from '../src/products';
+import { AdvancedSearch } from '../src/components/AdvancedSearch';
+import { TenderArt } from '../src/components/TenderArt';
 import { Rise } from '../src/components/Tour';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { RefreshControl, FlatList, View, Image, Pressable } from 'react-native';
+import { RefreshControl, FlatList, View, Pressable } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ApiClientError, type SearchResponse } from '@onbusiness/api-client';
@@ -24,7 +25,6 @@ export default function Results() {
   const params = useLocalSearchParams<{ q?: string }>();
   const query = typeof params.q === 'string' ? params.q.trim() : '';
   const [closing, setClosing] = useState(false);
-  const pic = picks.find((p) => p.name.toLowerCase() === query.toLowerCase());
   const valid = query.length >= 2 && query.length <= 200;
   const [result, setResult] = useState<SearchResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -111,16 +111,7 @@ export default function Results() {
           <View style={{ padding: spacing.md, gap: spacing.sm }}>
             <Rise>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 13 }}>
-                <Image
-                  source={pic?.image ?? require('../assets/supply/cert.webp')}
-                  resizeMode="contain"
-                  style={{
-                    width: 74,
-                    height: 74,
-                    backgroundColor: pic?.color ?? colors.primarySubtle,
-                    borderRadius: 18,
-                  }}
-                />
+                <TenderArt title={query} kind="points" size={66} />
                 <View style={{ flex: 1, gap: 4 }}>
                   <AppText
                     style={{ fontSize: 25, lineHeight: 30, letterSpacing: -1, fontWeight: '700' }}
@@ -131,28 +122,60 @@ export default function Results() {
                   {result && candidates.length ? (
                     <AppText variant="callout" tone="secondary" testID="results-count">
                       {candidates.length +
-                        (candidates.length === 1 ? ' result' : ' results') +
-                        ' ranked by title and category'}
+                        (candidates.length === 1 ? ' open tender' : ' open tenders')}
                     </AppText>
                   ) : null}
                 </View>
               </View>
             </Rise>
             {candidates.length > 0 && (
-              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                <AppText variant="headline" style={{ flex: 1 }}>
-                  {candidates.length} {candidates.length === 1 ? 'tender' : 'tenders'}
-                </AppText>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Change sort order"
-                  onPress={() => setClosing((x) => !x)}
-                  style={{ minHeight: 45, justifyContent: 'center' }}
-                >
-                  <AppText variant="label" tone="accent">
-                    {closing ? 'Closing soon' : 'Featured'} ⇅
-                  </AppText>
-                </Pressable>
+              <View
+                style={{
+                  flexDirection: 'row',
+                  borderRadius: 16,
+                  backgroundColor: colors.primarySubtle,
+                  padding: 4,
+                  marginTop: 6,
+                }}
+              >
+                {(['Best match', 'Closing soon'] as const).map((label, i) => {
+                  const selected = closing === (i === 1);
+                  return (
+                    <Pressable
+                      key={label}
+                      accessibilityRole="button"
+                      accessibilityLabel={label}
+                      accessibilityState={{ selected }}
+                      onPress={() => setClosing(i === 1)}
+                      style={({ pressed }) => ({
+                        flex: 1,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 6,
+                        minHeight: 46,
+                        borderRadius: 13,
+                        backgroundColor: selected ? colors.surface : 'transparent',
+                        opacity: pressed ? 0.7 : 1,
+                      })}
+                    >
+                      <Ionicons
+                        name={i === 1 ? 'time-outline' : 'options-outline'}
+                        size={17}
+                        color={selected ? colors.primary : colors.onPrimarySubtle}
+                      />
+                      <AppText
+                        variant="label"
+                        style={{
+                          flexShrink: 1,
+                          color: selected ? colors.primary : colors.onPrimarySubtle,
+                        }}
+                      >
+                        {label}
+                      </AppText>
+                    </Pressable>
+                  );
+                })}
               </View>
             )}
             {offline && <OfflineBanner />}
@@ -190,43 +213,19 @@ export default function Results() {
         }}
       />
       {candidates.length > 0 && valid ? (
-        <Pressable
-          accessibilityRole="button"
-          testID="find-best"
-          accessibilityLabel="Get important points"
-          accessibilityHint="Review your details before starting document checks"
-          disabled={loading || !!error || offline}
-          accessibilityState={{ disabled: loading || !!error || offline }}
-          onPress={personalize}
-          style={({ pressed }) => ({
-            backgroundColor: colors.brand,
+        <View
+          style={{
+            width: '100%',
+            maxWidth: 700,
+            paddingHorizontal: 16,
+            paddingVertical: 10,
             alignSelf: 'center',
-            width: '92%',
-            maxWidth: 630,
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 9,
-            borderRadius: 23,
-            padding: 13,
-            marginVertical: 9,
-            opacity: loading || error || offline ? 0.55 : pressed ? 0.8 : 1,
-          })}
+            borderTopWidth: 1,
+            borderColor: colors.border,
+          }}
         >
-          <Image
-            source={require('../assets/supply/lens.webp')}
-            resizeMode="contain"
-            style={{ width: 53, height: 55 }}
-          />
-          <View style={{ flex: 1, gap: 3 }}>
-            <AppText variant="headline" style={{ color: colors.onBrand, letterSpacing: -0.4 }}>
-              Get important points
-            </AppText>
-            <AppText variant="caption" style={{ color: colors.onBrandMuted }}>
-              Technical risks &amp; PDF evidence
-            </AppText>
-          </View>
-          <Ionicons name="arrow-forward-circle" size={36} color={colors.onBrandMuted} />
-        </Pressable>
+          <AdvancedSearch disabled={loading || !!error || offline} onPress={personalize} />
+        </View>
       ) : null}
     </SafeAreaView>
   );

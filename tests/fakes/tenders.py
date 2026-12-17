@@ -52,6 +52,24 @@ def extraction_reply(system: str, user: str) -> str:
     item = next((line.split(": ", 1)[-1] for line in user.splitlines() if line.startswith(f"[{spec}]")), "")
     consignee = _line(user, "Consignee:")
     install = _line(user, "Installation and commissioning")
+    inspection = _line(user, "The buyer may inspect the goods before dispatch")
+    special = []
+    if install is not None:
+        special.append(
+            {
+                "point": "Installation and commissioning at site is mandatory",
+                "severity": "rejection_risk",
+                "lines": [install],
+            }
+        )
+    if inspection is not None:
+        special.append(
+            {
+                "point": "The buyer may inspect the goods before dispatch",
+                "severity": "important",
+                "lines": [inspection],
+            }
+        )
     place: list[dict[str, Any]] = []
     if consignee is not None:
         text = next(r for r in user.splitlines() if r.startswith(f"[{consignee}]"))
@@ -62,15 +80,7 @@ def extraction_reply(system: str, user: str) -> str:
         {
             "items": [{"name": item, "quantity": None, "unit": None, "lines": [spec]}] if spec else [],
             "places": place,
-            "special": [
-                {
-                    "point": "Installation and commissioning at site is mandatory",
-                    "severity": "rejection_risk",
-                    "lines": [install],
-                }
-            ]
-            if install
-            else [],
+            "special": special,
         }
     )
 
